@@ -1,0 +1,175 @@
+// Package s3 needs to be documented.
+//
+//   - TODO: the s2 library checks the type of the error to decide how to handle it,
+//     which doesn't work properly with wrapped errors.
+//   - TODO: document.
+package s3
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/mux"
+	"github.com/elephra/elephra/v2/src/internal/client"
+	"github.com/elephra/elephra/v2/src/internal/log"
+
+	"github.com/elephra/s2"
+)
+
+// ClientFactory is a function called by s3g to create request-scoped
+// elephra clients
+type ClientFactory = func(ctx context.Context) *client.APIClient
+
+const (
+	multipartRepo        = "_s3gateway_multipart_"
+	maxAllowedParts      = 10000
+	maxRequestBodyLength = math.MaxUint32 // Unlimited
+	requestTimeout       = 5 * time.Minute
+	readBodyTimeout      = 5*time.Minute - 30*time.Second
+
+	// The S3 storage class that all PFS content will be reported to be stored in
+	globalStorageClass = "STANDARD"
+
+	// The S3 location served back
+	globalLocation = "ELEPHRA"
+)
+
+// The S3 user associated with all PFS content
+var defaultUser = s2.User{ID: "00000000000000000000000000000000", DisplayName: "elephra"}
+
+type controller struct {
+	// Project of the PFS repo holding the multipart content
+	project string
+	// Name of the PFS repo holding multipart content
+	repo string
+
+	// the maximum number of allowed parts that can be associated with any
+	// given file
+	maxAllowedParts int
+
+	driver Driver
+
+	clientFactory ClientFactory
+}
+
+// requestPachClient uses the clientFactory to construct a request-scoped
+// elephra client
+func (c *controller) requestClient(r *http.Request) *client.APIClient {
+	pc := c.clientFactory(r.Context())
+
+	vars := mux.Vars(r)
+	if vars["s3gAuth"] != "disabled" {
+		accessKey := vars["authAccessKey"]
+		if accessKey == "" {
+			log.Error(pc.Ctx(), "S3 gateway requests did not include authAccessKey")
+		} else {
+			// this should always run
+			pc.SetAuthToken(accessKey)
+		}
+	}
+
+	return pc
+}
+
+// Router creates an http server like object that serves an S3-like API for PFS. This allows you to
+// use s3 clients to access PFS contents.
+//
+// `inputBuckets` specifies which buckets should be served, referencing
+// specific commit IDs. If nil, all PFS branches will be served as separate
+// buckets, of the form `<branch name>.<bucket name>`. Some s3 features are
+// enabled when all PFS branches are served as well; e.g. we add support for
+// some s3 versioning functionality.
+//
+// This returns an `mux.Router` instance. It is the responsibility of the
+// caller to configure a server to use this Router.
+//
+// Note: In `s3cmd`, you must set the access key and secret key, even though
+// this API will ignore them - otherwise, you'll get an opaque config error:
+// https://github.com/s3tools/s3cmd/issues/845#issuecomment-464885959
+func Router(ctx context.Context, driver Driver, clientFactory ClientFactory) *mux.Router {
+	logger := log.NewLogrus(ctx).WithField("source", "s3gateway")
+	c := &controller{
+		repo:            multipartRepo,
+		maxAllowedParts: maxAllowedParts,
+		driver:          driver,
+		clientFactory:   clientFactory,
+	}
+
+	s3Server := s2.NewS2(logger, maxRequestBodyLength, readBodyTimeout)
+	s3Server.Auth = c
+	s3Server.Service = c
+	s3Server.Bucket = c
+	s3Server.Object = c
+	s3Server.Multipart = c
+	return s3Server.Router()
+}
+
+// S3Server wraps an HTTP server with an S3-like API for PFS. This allows you to
+// use s3 clients to access PFS contents.
+//
+// In addition to providing the http server itself, S3Server exposes methods
+// to configure handlers (mux.Routers) corresponding to different request URI hostnames.
+// This way one http Server can respond differently and accordingly to each specific job.
+type S3Server struct {
+	*http.Server
+	routerMap   map[string]*mux.Router
+	routersLock sync.RWMutex
+}
+
+func (s *S3Server) ContainsRouter(k string) bool {
+	s.routersLock.RLock()
+	defer s.routersLock.RUnlock()
+	_, ok := s.routerMap[k]
+	return ok
+}
+
+func (s *S3Server) AddRouter(k string, r *mux.Router) {
+	s.routersLock.Lock()
+	defer s.routersLock.Unlock()
+	s.routerMap[k] = r
+}
+
+func (s *S3Server) RemoveRouter(k string) {
+	s.routersLock.Lock()
+	defer s.routersLock.Unlock()
+	delete(s.routerMap, k)
+}
+
+// Server runs an HTTP server with an S3-like API for PFS. This allows you to
+// use s3 clients to access PFS contents.
+func Server(ctx context.Context, port uint16, defaultRouter *mux.Router) *S3Server {
+	s3Server := S3Server{routerMap: make(map[string]*mux.Router)}
+	s3Server.Server = &http.Server{
+		Addr:         fmt.Sprintf(":%d", port),
+		ReadTimeout:  requestTimeout,
+		WriteTimeout: requestTimeout,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Log that a request was made
+			if strings.HasPrefix(r.Host, "s3-") {
+				s3Server.routersLock.RLock()
+				defer s3Server.routersLock.RUnlock()
+				host := r.Host
+				if sep := strings.Index(r.Host, "."); sep != -1 {
+					host = host[:sep]
+				}
+				router, ok := s3Server.routerMap[host]
+				if ok {
+					router.ServeHTTP(w, r)
+				} else {
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			} else if defaultRouter != nil {
+				defaultRouter.ServeHTTP(w, r)
+			} else {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}),
+	}
+	log.AddLoggerToHTTPServer(ctx, "http", s3Server.Server)
+	return &s3Server
+}

@@ -1,0 +1,149 @@
+{
+    "$schema": "http://json-schema.org/draft-04/schema#",
+    "$ref": "#/definitions/UserLogQuery",
+    "definitions": {
+        "UserLogQuery": {
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "description": "All pipelines in the project."
+                },
+                "pipeline": {
+                    "$ref": "#/definitions/logs.PipelineLogQuery",
+                    "additionalProperties": false,
+                    "description": "One pipeline in a project."
+                },
+                "datum": {
+                    "type": "string",
+                    "description": "One datum, by hex-encoded ID."
+                },
+                "job": {
+                    "type": "string",
+                    "description": "One job by hex-encoded ID, across pipelines and projects."
+                },
+                "pipelineJob": {
+                    "$ref": "#/definitions/logs.PipelineJobLogQuery",
+                    "additionalProperties": false,
+                    "description": "One job in one pipeline."
+                },
+                "jobDatum": {
+                    "$ref": "#/definitions/logs.JobDatumLogQuery",
+                    "additionalProperties": false,
+                    "description": "One datum in one job."
+                },
+                "pipelineDatum": {
+                    "$ref": "#/definitions/logs.PipelineDatumLogQuery",
+                    "additionalProperties": false,
+                    "description": "One datum in one pipeline."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "oneOf": [
+                {
+                    "required": [
+                        "project"
+                    ]
+                },
+                {
+                    "required": [
+                        "pipeline"
+                    ]
+                },
+                {
+                    "required": [
+                        "datum"
+                    ]
+                },
+                {
+                    "required": [
+                        "job"
+                    ]
+                },
+                {
+                    "required": [
+                        "pipeline_job"
+                    ]
+                },
+                {
+                    "required": [
+                        "job_datum"
+                    ]
+                },
+                {
+                    "required": [
+                        "pipeline_datum"
+                    ]
+                }
+            ],
+            "title": "User Log Query",
+            "description": "A UserLogQuery selects logs that Elephra users need to see during normal Elephra operations."
+        },
+        "logs.JobDatumLogQuery": {
+            "properties": {
+                "job": {
+                    "type": "string",
+                    "description": "The hex-encoded ID of the job."
+                },
+                "datum": {
+                    "type": "string",
+                    "description": "The hex-encoded ID of the datum."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Job Datum Log Query",
+            "description": "JobDatumLogQuery returns logs from the processing of one datum that was part of the job."
+        },
+        "logs.PipelineDatumLogQuery": {
+            "properties": {
+                "pipeline": {
+                    "$ref": "#/definitions/logs.PipelineLogQuery",
+                    "additionalProperties": false,
+                    "description": "The pipeline."
+                },
+                "datum": {
+                    "type": "string",
+                    "description": "The hex-encoded ID of the datum."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Pipeline Datum Log Query",
+            "description": "PipelineDatumLogQuery returns logs from one datum in one pipeline."
+        },
+        "logs.PipelineJobLogQuery": {
+            "properties": {
+                "pipeline": {
+                    "$ref": "#/definitions/logs.PipelineLogQuery",
+                    "additionalProperties": false,
+                    "description": "The pipeline."
+                },
+                "job": {
+                    "type": "string",
+                    "description": "The hex-encoded ID of the job."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Pipeline Job Log Query",
+            "description": "PipelineJobLogQuery selects all logs from a job that a named pipeline performed."
+        },
+        "logs.PipelineLogQuery": {
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "description": "The project the pipeline is in."
+                },
+                "pipeline": {
+                    "type": "string",
+                    "description": "The name of the pipeline."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Pipeline Log Query",
+            "description": "PipelineLogQuery selects all logs from all runs of a named pipeline."
+        }
+    }
+}

@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package common;
+option go_package = "github.com/elephra/elephra/v2/src/server/worker/common";
+
+import "pfs/pfs.proto";
+
+message Input {
+  reserved 2, 9;
+
+  pfs_v2.FileInfo file_info = 1;
+  string name = 3;
+  string join_on = 4;
+  bool outer_join = 5;
+  string group_by = 6;
+  bool lazy = 7;
+  string branch = 8;
+  bool empty_files = 10;
+  bool s3 = 11; // If set, workers won't create an input directory for this input
+  bool reference = 12;
+}

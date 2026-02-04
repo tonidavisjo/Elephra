@@ -1,0 +1,2 @@
+https://docs.elephra.com/images/mldm/opencv/kitten.jpg
+https://docs.elephra.com/images/mldm/opencv/robot.jpg

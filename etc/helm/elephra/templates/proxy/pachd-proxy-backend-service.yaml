@@ -1,0 +1,41 @@
+{{- /*
+SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- if and .Values.proxy.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: elephra-proxy-support
+    suite: elephra
+  name: pachd-proxy-backend
+  namespace: {{ .Release.Namespace }}
+spec:
+  publishNotReadyAddresses: true
+  ports:
+  - name: api-grpc-port
+    port: 1650
+    targetPort: api-grpc-port
+  - name: oidc-port
+    port: 1657
+    targetPort: oidc-port
+  - name: identity-port
+    port: 1658
+    targetPort: identity-port
+  - name: s3gateway-port
+    port: 1600
+    targetPort: s3gateway-port
+  - name: prom-metrics
+    port: 1656
+    protocol: TCP
+    targetPort: prom-metrics
+  - name: archive-port
+    port: 1659
+    targetPort: archive-port
+  selector:
+    app: pachd
+    suite: elephra
+  type: ClusterIP
+  clusterIP: None
+{{- end }}

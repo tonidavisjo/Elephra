@@ -1,0 +1,45 @@
+// Package uuid implement hyphenless UUIDs.
+package uuid
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/elephra/elephra/v2/src/internal/backoff"
+	"github.com/elephra/elephra/v2/src/internal/errors"
+	uuid "github.com/satori/go.uuid"
+)
+
+// New returns a new uuid.
+func New() string {
+	var result string
+	backoff.RetryNotify(func() error {
+		uuid, err := uuid.NewV4()
+		if err != nil {
+			return errors.EnsureStack(err)
+		}
+		result = uuid.String()
+		return nil
+	}, backoff.NewInfiniteBackOff(), func(err error, d time.Duration) error {
+		fmt.Printf("error from uuid.NewV4: %v", err)
+		return nil
+	}) //nolint:errcheck
+	return result
+}
+
+// NewWithoutDashes returns a new uuid without no "-".
+func NewWithoutDashes() string {
+	return strings.ReplaceAll(New(), "-", "")
+}
+
+// IsUUIDWithoutDashes checks whether a string is a UUID without dashes
+func IsUUIDWithoutDashes(s string) bool {
+	return uuidWithoutDashesRegexp.MatchString(s)
+}
+
+// Because we use UUIDv4, the 13th character is a '4'.
+// Moreover, a UUID can only contain "hexadecimal" characters,
+// lowercase here.
+var uuidWithoutDashesRegexp = regexp.MustCompile("^[0-9a-f]{12}4[0-9a-f]{19}$")

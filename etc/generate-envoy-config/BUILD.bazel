@@ -1,0 +1,66 @@
+load("@aspect_bazel_lib//lib:tar.bzl", "tar")
+load("//private/rules/jsonnet-lint:jsonnet-lint.bzl", "jsonnet_lint_test")
+
+files = [
+    "envoy",
+    "envoy-tls",
+]
+
+[
+    genrule(
+        name = "gen_" + x,
+        srcs = [
+            "envoy.libsonnet",
+            "elephra-services.libsonnet",
+            x + ".jsonnet",
+        ],
+        outs = [x + ".json"],
+        cmd = "$(location @jsonnet_go//cmd/jsonnet) $(location :" + x + ".jsonnet) > $@",
+        tools = ["@jsonnet_go//cmd/jsonnet"],
+    )
+    for x in files
+]
+
+tar(
+    name = "envoy_config_bundle",
+    srcs = [x + ".json" for x in files],
+    mtree = [
+        "etc/helm/elephra/envoy.json uid=0 gid=0 time=0 mode=0644 type=file content=$(location envoy.json)",
+        "etc/helm/elephra/envoy-tls.json uid=0 gid=0 time=0 mode=0644 type=file content=$(location envoy-tls.json)",
+    ],
+    visibility = ["//etc/helm/elephra:__pkg__"],
+)
+
+jsonnet_lint_test(
+    name = "envoy_jsonnet_test",
+    size = "small",
+    src = "envoy.jsonnet",
+    deps = [
+        "envoy.libsonnet",
+        "elephra-services.libsonnet",
+    ],
+)
+
+jsonnet_lint_test(
+    name = "envoy_tls_jsonnet_test",
+    size = "small",
+    src = "envoy-tls.jsonnet",
+    deps = [
+        "envoy.libsonnet",
+        "elephra-services.libsonnet",
+    ],
+)
+
+jsonnet_lint_test(
+    name = "envoy_libsonnet_lint_test",
+    size = "small",
+    src = "envoy.libsonnet",
+    deps = ["elephra-services.libsonnet"],
+)
+
+jsonnet_lint_test(
+    name = "elephra_services_libsonnet_lint_test",
+    size = "small",
+    src = "elephra-services.libsonnet",
+    deps = ["envoy.libsonnet"],
+)

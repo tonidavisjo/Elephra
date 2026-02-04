@@ -1,0 +1,7 @@
+{
+  "title": "Elephra Examples",
+  "description": "Examples launcher for Elephra",
+  "properties": {},
+  "additionalProperties": false,
+  "type": "object"
+}

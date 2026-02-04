@@ -1,0 +1,39 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("//src/internal/snapshot:defs.bzl", "snapshot_data", "snapshot_x_defs")
+
+go_library(
+    name = "cmds",
+    srcs = ["cmds.go"],
+    importpath = "github.com/elephra/elephra/v2/src/internal/snapshot/cmds",
+    visibility = ["//src:__subpackages__"],
+    deps = [
+        "//src/internal/client",
+        "//src/internal/cmdutil",
+        "//src/internal/errors",
+        "//src/internal/grpcutil",
+        "//src/internal/pachctl",
+        "//src/internal/snapshot/pretty",
+        "//src/internal/tabwriter",
+        "//src/server/transaction/cmds",
+        "//src/snapshot",
+        "@com_github_spf13_cobra//:cobra",
+    ],
+)
+
+go_test(
+    name = "cmds_test",
+    srcs = ["cmds_test.go"],
+    data = snapshot_data,
+    embed = [":cmds"],
+    x_defs = snapshot_x_defs,
+    deps = [
+        "//src/internal/dbutil",
+        "//src/internal/dockertestenv",
+        "//src/internal/pachd",
+        "//src/internal/pctx",
+        "//src/internal/require",
+        "//src/internal/snapshot",
+        "//src/internal/testutil",
+        "//src/internal/testutilpachctl",
+    ],
+)

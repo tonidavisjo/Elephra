@@ -1,0 +1,42 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`help plugin should execute the contact-support command 1`] = `
+<div
+  className="elephra-help-title"
+>
+  <SvgElephraLogo
+    className="elephra-help-title-logo"
+  />
+   
+  <h2>
+    Elephra Support
+  </h2>
+</div>
+`;
+
+exports[`help plugin should execute the contact-support command 2`] = `
+<div
+  className="elephra-help-body"
+>
+  <span>
+    Chat with us on
+     
+    <a
+      className="elephra-help-link"
+      href="https://slack.elephra.io"
+    >
+      Slack
+    </a>
+  </span>
+  <span>
+    Email us at
+     
+    <a
+      className="elephra-help-link"
+      href="mailto:support@elephra.com"
+    >
+      support@elephra.com
+    </a>
+  </span>
+</div>
+`;

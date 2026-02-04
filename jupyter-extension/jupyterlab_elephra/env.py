@@ -1,0 +1,21 @@
+import os
+from pathlib import Path
+from distutils.util import strtobool
+
+from elephra_sdk.constants import CONFIG_PATH_LOCAL
+
+PACH_CONFIG = Path(
+    os.path.expanduser(os.environ.get("PACH_CONFIG", CONFIG_PATH_LOCAL))
+).resolve()
+PFS_MOUNT_DIR = os.environ.get("PFS_MOUNT_DIR", "/pfs")
+PACHD_ADDRESS = os.environ.get("PACHD_ADDRESS", None)
+# If specified, this is the ID_TOKEN used in auth
+DEX_TOKEN = os.environ.get("DEX_TOKEN", None)
+
+ELEPHRA_EXT_DEBUG = strtobool(os.environ.get("ELEPHRA_EXT_DEBUG", "False").lower())
+if ELEPHRA_EXT_DEBUG:
+    from .log import get_logger
+
+    logger = get_logger()
+    logger.setLevel("DEBUG")
+    logger.debug("DEBUG mode activated for elephra extension")

@@ -1,0 +1,354 @@
+.elephra-mount-react-wrapper {
+  border-bottom: 1px solid var(--jp-border-color2);
+  font-size: var(--jp-ui-font-size1);
+  min-width: 18.75rem;
+  min-height: 3.125rem;
+}
+
+.elephra-mount-base {
+  color: var(--jp-ui-font-color0);
+  background-color: var(--jp-layout-color1);
+}
+
+.elephra-mount-base-title {
+  padding: 0.25rem 0rem 0.25rem 0.75rem;
+  font-weight: 800;
+}
+
+/* Adjust the font to match elephra-button-link, which we use for the
+ * top-area "view" selections. This class is applied to the top title in the
+ * Repo view, so that it doesn't clash with the buttons that are right next to
+ * it.
+ */
+.elephra-mount-base-title-button-font {
+  font-family: 'Montserrat', sans-serif;
+}
+
+.elephra-mount-icon-padding {
+  padding-top: 3px;
+}
+
+.elephra-mount-config-container {
+  display: flex;
+  justify-content: space-between;
+  padding-right: 0.75rem;
+}
+
+#elephra-mount {
+  .lm-TabBar-tabIcon {
+    width: 0;
+  }
+  .lm-TabBar-tabLabel {
+    text-align: center;
+  }
+  .elephra-config-tab {
+    max-width: 32px;
+  }
+}
+
+/* === Config === */
+
+.elephra-mount-config-wrapper {
+  font-size: var(--jp-ui-font-size1);
+  min-width: 18.75rem;
+  color: var(--jp-ui-font-color0);
+  background-color: var(--jp-layout-color1);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+}
+
+.elephra-mount-config-back {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.elephra-mount-config-form-base {
+  color: var(--jp-ui-font-color0);
+  background-color: var(--jp-layout-color1);
+  display: flex;
+  flex-direction: column;
+  margin: 0.25rem 16px;
+  flex-grow: 1;
+}
+
+.elephra-mount-config-heading {
+  margin-top: 64px;
+  padding: 16px;
+  font-weight: 500;
+  font-size: large;
+  display: flex;
+  flex-direction: column;
+}
+
+.elephra-mount-config-subheading {
+  font-size: medium;
+  font-weight: 300;
+}
+
+.elephra-mount-login-container {
+  margin-top: 25px;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.elephra-mount-config-address-wrapper {
+  width: 100%;
+  height: 150px;
+  display: flex;
+  flex-direction: column;
+}
+
+.elephra-mount-config-address-label {
+  font-weight: 500;
+}
+
+.elephra-mount-config-address {
+  margin-bottom: 15px;
+}
+
+.elephra-mount-config-address-error {
+  color: var(--jp-error-color0);
+}
+
+.elephra-mount-config-set-address {
+  margin-top: 15px;
+  margin-bottom: 15px;
+}
+
+.elephra-mount-config-graphic-base {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  height: 264px;
+  border-top: 3px solid #5ba3b1;
+  background-color: #f0f6f8;
+}
+
+.elephra-mount-config-graphic-container {
+  width: 230px;
+}
+
+.elephra-mount-config-advanced-settings-button {
+  padding-top: 1rem;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+}
+
+.elephra-mount-config-advanced-settings {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+}
+
+/* === Datum === */
+
+.elephra-mount-datum-wrapper {
+  font-size: var(--jp-ui-font-size1);
+  min-height: 3.125rem;
+  min-width: 18.75rem;
+  color: var(--jp-ui-font-color0);
+  background-color: var(--jp-layout-color1);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  border-bottom: 1px solid var(--jp-border-color2);
+}
+
+.elephra-mount-datum-base {
+  color: var(--jp-ui-font-color0);
+  background-color: var(--jp-layout-color1);
+  display: flex;
+  flex-direction: column;
+  margin: 0.25rem 16px;
+  height: 100%;
+}
+
+.elephra-mount-datum-subheading {
+  font-size: medium;
+  font-weight: 300;
+  margin-bottom: 0.75rem;
+}
+
+.elephra-mount-datum-label {
+  font-weight: 500;
+}
+
+.elephra-mount-datum-input-wrapper {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.elephra-mount-datum-cycler {
+  display: flex;
+  justify-content: space-between;
+}
+
+.elephra-mount-datum-error {
+  color: var(--jp-error-color0);
+}
+
+/* === Pipeline === */
+
+.elephra-mount-pipeline-wrapper {
+  font-size: var(--jp-ui-font-size1);
+  min-height: 3.125rem;
+  min-width: 18.75rem;
+  color: var(--jp-ui-font-color0);
+  background-color: var(--jp-layout-color1);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  border-bottom: 1px solid var(--jp-border-color2);
+}
+
+.elephra-mount-pipeline-base {
+  color: var(--jp-ui-font-color0);
+  background-color: var(--jp-layout-color1);
+  display: flex;
+  flex-direction: column;
+  margin: 0.25rem 16px;
+  height: 100%;
+  overflow: auto;
+}
+
+.elephra-mount-pipeline-subheading {
+  font-size: medium;
+  font-weight: 300;
+  margin-bottom: 0.75rem;
+}
+
+.elephra-pipeline-label {
+  font-weight: 500;
+}
+
+textarea {
+  height: 100%;
+  min-height: 80%;
+  max-width: 100%;
+}
+
+.elephra-pipeline-input-wrapper {
+  width: 100%;
+  height: 10%;
+  padding: 0.5em 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.elephra-pipeline-textarea-wrapper {
+  width: 100%;
+  min-height: 20%;
+  padding: 0.5em 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.elephra-pipeline-buttons {
+  display: flex;
+  justify-content: space-evenly;
+}
+
+.elephra-mount-pipeline-error {
+  color: var(--jp-error-color0);
+}
+
+.elephra-mount-pipeline-splash {
+  display: flex;
+  height: 100%;
+  text-align: center;
+}
+
+.elephra-mount-pipeline-splash span {
+  font-size: x-large;
+  font-weight: 500;
+  margin: auto;
+}
+
+.elephra-pipeline-current-notebook-wrapper {
+  display: flex;
+  align-content: center;
+  padding: 0.5em;
+}
+
+.elephra-pipeline-current-notebook-label {
+  padding: 0.5em;
+}
+
+.elephra-pipeline-current-notebook-value {
+  background-color: lightgrey;
+  border-color: darkgrey;
+  border-radius: 0.5em;
+  border-style: solid;
+  border-width: 0.25em;
+  flex-grow: 2;
+  padding: 0.25em;
+  text-align: center;
+}
+
+.jp-DirListing-content[loading="true"] {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.jp-DirPagination {
+  flex: 0 0 auto;
+  display: flex;
+}
+
+.jp-DirPagination * {
+  color: black;
+  flex: 1;
+  text-align: center;
+  padding: 8px 0;
+}
+
+.jp-DirPagination a.active {
+  background-color: var(--elephra-hover-plum);
+  color: white;
+}
+
+.jp-DirPagination a:hover:not(.active) {
+  background-color: var(--jp-layout-color0);
+}
+
+.elephra-pipeline-error {
+  color: red;
+}
+
+.elephra-config-tab .p-TabBar-tabIcon svg {
+  transform: translate(-1px, 3px)
+}
+
+.jp-FileBrowser-filterBox {
+  padding-top: 1em;
+  margin-top: 0;
+}
+
+.elephra-explore-widget > .p-SplitPanel-handle {
+  /* Hides unnecessary split panel adjuster since height is static */
+  display: none;
+}
+
+.elephra-explore-widget {
+  /* Locks the top part of the explore SplitPanel to be exactly 9.3em even if adjusted by JS */
+  min-height: 12.5em;
+  max-height: 12.5em;
+  height: 12.5em;
+
+  /* Resets the z-index from JuypterLab to allow Dropdowns to appear over content */
+  z-index: initial;
+
+  /* Necessary for absolute positioning Dropdowns on a z-index above the explore widget */
+  overflow: visible;
+  position: relative;
+}

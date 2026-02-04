@@ -1,0 +1,67 @@
+{
+    "$schema": "http://json-schema.org/draft-04/schema#",
+    "$ref": "#/definitions/ProcessQueueRequest",
+    "definitions": {
+        "ProcessQueueRequest": {
+            "properties": {
+                "queue": {
+                    "$ref": "#/definitions/pjs.Queue",
+                    "additionalProperties": false,
+                    "description": "queue is set to start processing from a Queue."
+                },
+                "success": {
+                    "$ref": "#/definitions/pjs.ProcessQueueRequest.Success",
+                    "additionalProperties": false
+                },
+                "failed": {
+                    "type": "boolean",
+                    "description": "failed is set by the client to fail the Job. The Job will transition to state DONE with code FAILED."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "oneOf": [
+                {
+                    "required": [
+                        "success"
+                    ]
+                },
+                {
+                    "required": [
+                        "failed"
+                    ]
+                }
+            ],
+            "title": "Process Queue Request",
+            "description": "Queue Messages ProcessQueueRequest is the client -\u003e server message for the bi-di ProcessQueue RPC."
+        },
+        "pjs.ProcessQueueRequest.Success": {
+            "properties": {
+                "output": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array",
+                    "description": "output is a list of fileset handles produced by a successful Job."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Success",
+            "description": "Success is set by the client to complete the Job successfully."
+        },
+        "pjs.Queue": {
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "binary",
+                    "binaryEncoding": "base64"
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Queue",
+            "description": "Queue uniquely identifies a Queue Queue will be nil to identify no Queue, or to indicate unset."
+        }
+    }
+}

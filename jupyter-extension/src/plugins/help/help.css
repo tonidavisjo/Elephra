@@ -1,0 +1,23 @@
+.elephra-help-title {
+  display: flex;
+  align-items: baseline;
+}
+
+.elephra-help-title-logo {
+  height: 3.125rem;
+  width: 2.1875rem;
+}
+
+.elephra-help-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.elephra-help-link {
+  color: var(--jp-content-link-color);
+  cursor: pointer;
+}
+
+.elephra-help-link:hover {
+  text-decoration: underline;
+}

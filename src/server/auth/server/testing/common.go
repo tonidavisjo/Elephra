@@ -1,0 +1,35 @@
+// Package testing needs to be documented.
+//
+// TODO: document
+package testing
+
+import (
+	"context"
+	"testing"
+
+	"github.com/elephra/elephra/v2/src/auth"
+	"github.com/elephra/elephra/v2/src/internal/config"
+	"github.com/elephra/elephra/v2/src/internal/dockertestenv"
+	"github.com/elephra/elephra/v2/src/internal/pctx"
+	"github.com/elephra/elephra/v2/src/internal/require"
+	"github.com/elephra/elephra/v2/src/internal/testpachd/realenv"
+	tu "github.com/elephra/elephra/v2/src/internal/testutil"
+	"github.com/elephra/elephra/v2/src/pfs"
+	"github.com/elephra/elephra/v2/src/pps"
+)
+
+func EnvWithAuth(t *testing.T) *realenv.RealEnv {
+	t.Helper()
+	ctx := pctx.TestContext(t)
+	env := realenv.NewRealEnv(ctx, t, dockertestenv.NewTestDBConfig(t).PachConfigOption)
+	_, err := env.AuthServer.Activate(env.PachClient.Ctx(), &auth.ActivateRequest{RootToken: tu.RootToken})
+	require.NoError(t, err, "activate server should work")
+	env.PachClient.SetAuthToken(tu.RootToken)
+	require.NoError(t, config.WritePachTokenToConfig(tu.RootToken, false))
+	client := env.PachClient.WithCtx(context.Background())
+	_, err = client.PfsAPIClient.ActivateAuth(client.Ctx(), &pfs.ActivateAuthRequest{})
+	require.NoError(t, err, "should be able to activate auth")
+	_, err = client.PpsAPIClient.ActivateAuth(client.Ctx(), &pps.ActivateAuthRequest{})
+	require.NoError(t, err, "should be able to activate auth")
+	return env
+}

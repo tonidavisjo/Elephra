@@ -1,0 +1,33 @@
+{{- /*
+SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- if and .Values.ingress.enabled .Values.proxy.enabled -}}
+apiVersion: "networking.k8s.io/v1"
+kind: "Ingress"
+metadata:
+  name: "elephra-proxy"
+  annotations: {{ toYaml .Values.ingress.annotations | nindent 4 }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: "elephra-proxy"
+    suite: "elephra"
+spec:
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - secretName: {{ required "if ingress.tls.enabled you must specify ingress.tls.secretName" .Values.ingress.tls.secretName }}
+      hosts:
+       - {{ required "ingress.host is required when ingress.enabled" .Values.ingress.host | quote }}
+  {{- end }}
+  rules:
+    - host: {{ required "ingress.host is required when ingress.enabled" .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: "/"
+            pathType: Prefix
+            backend:
+              service:
+                name: elephra-proxy
+                port:
+                  name: http-port
+{{ end -}}

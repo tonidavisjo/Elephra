@@ -1,0 +1,7 @@
+{
+  "title": "Telemetry for Elephra Notebooks",
+  "description": "Telemetry for Elephra Notebooks.",
+  "properties": {},
+  "additionalProperties": false,
+  "type": "object"
+}

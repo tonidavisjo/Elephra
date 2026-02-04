@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+# SPDX-License-Identifier: Apache-2.0
+
+deployTarget: MICROSOFT
+
+pachd:
+  storage:
+    storageURL: azblob://foo
+    microsoft:
+      container: "foo"
+      id: "bar"
+      secret: "baz"
+

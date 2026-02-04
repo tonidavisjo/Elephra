@@ -1,0 +1,46 @@
+{{- /*
+SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- if .Values.pachd.enabled }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: elephra-test-connection
+  labels:
+    suite: elephra
+    app: pach-test
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    "helm.sh/hook": test
+spec:
+{{- include "elephra.imagePullSecrets" . | indent 2 }}
+  containers:
+    - name: nc
+      image: "{{ .Values.testConnection.image.repository }}:{{ .Values.testConnection.image.tag }}"
+      command: ['/bin/sh', '-c', '--']
+      args: ['while ! nc -vz pachd-peer 30653 ; do sleep 1 ; done']
+      resources:
+          limits:
+            cpu: 250m
+            memory: 50Mi
+          requests:
+            cpu: 50m
+            memory: 50Mi
+{{- if .Values.global.securityContexts.enabled }}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+            drop:
+            - all
+  securityContext:
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  {{- end }}
+  restartPolicy: Never
+{{- end }}

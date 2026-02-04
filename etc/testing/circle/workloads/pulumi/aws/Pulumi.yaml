@@ -1,0 +1,3 @@
+name: core
+runtime: go
+description: Houses elephra core stacks.

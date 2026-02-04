@@ -1,0 +1,23 @@
+{
+    "$schema": "http://json-schema.org/draft-04/schema#",
+    "$ref": "#/definitions/ProjectDefaultsWrapper",
+    "definitions": {
+        "ProjectDefaultsWrapper": {
+            "properties": {
+                "createdBy": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "json": {
+                    "type": "string"
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Project Defaults Wrapper"
+        }
+    }
+}

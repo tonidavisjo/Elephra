@@ -1,0 +1,19 @@
+.elephra-DropdownCombobox > div, ul {
+  margin: 0 0.85em 0 0.85em;
+  padding: 0;
+}
+
+.elephra-DropdownCombobox > ul {
+  background-color: white;
+  box-shadow: 0 0.5em 1em 0 rgba(0,0,0,0.2);
+  list-style: none;
+  position: absolute;
+  width: 95%;
+  z-index: 3;
+}
+
+.elephra-DropdownCombobox > ul > li {
+  margin-left: 0.85em;
+  margin-right: 0.85em;
+  padding: 0.29em;
+}

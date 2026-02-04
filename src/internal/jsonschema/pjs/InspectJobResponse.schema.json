@@ -1,0 +1,120 @@
+{
+    "$schema": "http://json-schema.org/draft-04/schema#",
+    "$ref": "#/definitions/InspectJobResponse",
+    "definitions": {
+        "InspectJobResponse": {
+            "properties": {
+                "details": {
+                    "$ref": "#/definitions/pjs.JobInfoDetails",
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Inspect Job Response"
+        },
+        "pjs.Job": {
+            "properties": {
+                "id": {
+                    "type": "integer"
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Job",
+            "description": "Job uniquely identifies a Job Job will be nil to indicate no Job, or an unset Job."
+        },
+        "pjs.JobInfo": {
+            "properties": {
+                "job": {
+                    "$ref": "#/definitions/pjs.Job",
+                    "additionalProperties": false,
+                    "description": "Job is the Job's identity"
+                },
+                "parentJob": {
+                    "$ref": "#/definitions/pjs.Job",
+                    "additionalProperties": false,
+                    "description": "parent_job is the Job's parent if it exists."
+                },
+                "state": {
+                    "enum": [
+                        "JobState_UNSPECIFIED",
+                        "QUEUED",
+                        "PROCESSING",
+                        "DONE"
+                    ],
+                    "type": "string",
+                    "title": "Job State"
+                },
+                "program": {
+                    "type": "string",
+                    "description": "program is the fileset that contains the code specification for the Job."
+                },
+                "input": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array",
+                    "description": "input is the input fileset handles for the Job."
+                },
+                "success": {
+                    "$ref": "#/definitions/pjs.JobInfo.Success",
+                    "additionalProperties": false
+                },
+                "error": {
+                    "enum": [
+                        "JobErrorCode_UNSPECIFIED",
+                        "FAILED",
+                        "DISCONNECTED",
+                        "CANCELED"
+                    ],
+                    "type": "string",
+                    "title": "Job Error Code"
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "oneOf": [
+                {
+                    "required": [
+                        "success"
+                    ]
+                },
+                {
+                    "required": [
+                        "error"
+                    ]
+                }
+            ],
+            "title": "PJS associates fileset handles with the input and output of a Job.\n All references Filesets will persist for as the associated Job is in a Queue.\n New handles, pointing to equivalent Filesets, are minted whenever they cross the API boundary.",
+            "description": "PJS associates fileset handles with the input and output of a Job. All references Filesets will persist for as the associated Job is in a Queue. New handles, pointing to equivalent Filesets, are minted whenever they cross the API boundary.  JobInfo describes a Job"
+        },
+        "pjs.JobInfo.Success": {
+            "properties": {
+                "output": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array",
+                    "description": "output is a list of fileset handles produced by a successful Job."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Success",
+            "description": "Success is produced by a successfully completing Job."
+        },
+        "pjs.JobInfoDetails": {
+            "properties": {
+                "jobInfo": {
+                    "$ref": "#/definitions/pjs.JobInfo",
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Job Info Details",
+            "description": "JobInfoDetails is more detailed information about a Job. It contains a superset of the information in JobInfo"
+        }
+    }
+}

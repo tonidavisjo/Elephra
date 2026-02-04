@@ -1,0 +1,29 @@
+{{- /*
+SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- if .Values.console.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {{- toYaml .Values.console.service.annotations | nindent 4 }}
+  labels:
+    app: console
+    suite: elephra
+    {{- if .Values.console.service.labels }}
+    {{- toYaml .Values.console.service.labels | nindent 4 }}
+    {{- end }}
+  name: console
+  namespace: {{ .Release.Namespace }}
+spec:
+  ports:
+  - name: console-http
+    {{- if eq .Values.console.service.type "NodePort" }}
+    nodePort: 30080
+    {{- end }}
+    port: {{ .Values.console.config.graphqlPort }}
+  selector:
+    app: console
+    suite: elephra
+  type: {{ .Values.console.service.type }}
+{{ end -}}

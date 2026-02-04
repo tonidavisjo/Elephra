@@ -1,0 +1,12 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "server",
+    srcs = ["api_server.go"],
+    importpath = "github.com/elephra/elephra/v2/src/server/enterprise/server",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/enterprise",
+        "//src/internal/errors",
+    ],
+)

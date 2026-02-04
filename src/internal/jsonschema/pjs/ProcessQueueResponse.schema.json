@@ -1,0 +1,25 @@
+{
+    "$schema": "http://json-schema.org/draft-04/schema#",
+    "$ref": "#/definitions/ProcessQueueResponse",
+    "definitions": {
+        "ProcessQueueResponse": {
+            "properties": {
+                "context": {
+                    "type": "string",
+                    "description": "context is a bearer token used to act on behalf of the Job in other RPCs. The server issues this token to the client, and the client should use it when performing Job RPCs."
+                },
+                "input": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array",
+                    "description": "input is the input data for a Job. The server sends this to ask the client to compute the output."
+                }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "title": "Process Queue Response",
+            "description": "ProcessQueueResposne is the server -\u003e client message for the bi-di ProcessQueue RPC."
+        }
+    }
+}

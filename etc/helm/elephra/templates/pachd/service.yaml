@@ -1,0 +1,60 @@
+{{- /*
+SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- if .Values.pachd.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  annotations:
+    prometheus.io/port: "1656"
+    prometheus.io/scrape: "true"
+    {{- if .Values.pachd.service.annotations }}
+    {{- toYaml .Values.pachd.service.annotations | nindent 4 }}
+    {{- end }}
+  labels:
+    app: pachd
+    suite: elephra
+    {{- if .Values.pachd.service.labels }}
+    {{- toYaml .Values.pachd.service.labels | nindent 4 }}
+    {{- end }}
+  name: pachd
+  namespace: {{ .Release.Namespace }}
+spec:
+  ports:
+  - name: api-grpc-port
+    {{- if eq .Values.pachd.service.type "NodePort" }}
+    nodePort: {{ .Values.pachd.service.apiGRPCPort }}
+    {{- end }}
+    port: {{ .Values.pachd.service.apiGRPCPort }}
+    protocol: TCP
+    targetPort: api-grpc-port
+  - name: oidc-port
+    {{- if eq .Values.pachd.service.type "NodePort" }}
+    nodePort: {{ .Values.pachd.service.oidcPort }}
+    {{- end }}
+    port: {{ .Values.pachd.service.oidcPort }}
+    targetPort: oidc-port
+  - name: identity-port
+    {{- if eq .Values.pachd.service.type "NodePort" }}
+    nodePort: {{ .Values.pachd.service.identityPort }}
+    {{- end }}
+    port: {{ .Values.pachd.service.identityPort }}
+    targetPort: identity-port
+  - name: s3gateway-port
+    {{- if eq .Values.pachd.service.type "NodePort" }}
+    nodePort: {{ .Values.pachd.service.s3GatewayPort }}
+    {{- end }}
+    port: {{ .Values.pachd.service.s3GatewayPort }}
+    targetPort: s3gateway-port
+  - name: prom-metrics
+    {{- if eq .Values.pachd.service.type "NodePort" }}
+    nodePort: {{ .Values.pachd.service.prometheusPort }}
+    {{- end }}
+    port: {{ .Values.pachd.service.prometheusPort }}
+    protocol: TCP
+    targetPort: prom-metrics
+  selector:
+    app: pachd
+  type: {{ .Values.pachd.service.type }}
+{{- end }}

@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+# SPDX-License-Identifier: Apache-2.0
+deployTarget: custom
+
+oidc:
+  issuerURI: "http://pach-enterprise.enterprise.svc.cluster.local:31658"
+  userAccessibleOauthIssuerHost: localhost:31658
+
+pachd:
+  image:
+    tag: local
+  service:
+    type: NodePort
+  metrics:
+    enabled: false
+  clusterDeploymentID: dev
+
+  activateEnterpriseMember: true
+  enterpriseServerAddress: "grpc://pach-enterprise.enterprise.svc.cluster.local:31650"
+  enterpriseCallbackAddress: "grpc://pachd.default.svc.cluster.local:30650"
+  enterpriseRootToken: "" # the same root token of the enterprise cluster
+  oauthClientSecret: "oauth-secret"
+
+  storage:
+    storageURL: s3://elephra-test
+    backend: MINIO
+    minio:
+      bucket: "elephra-test"
+      endpoint: "minio.default.svc.cluster.local:9000"
+      id: "minioadmin"
+      secret: "minioadmin"
+      secure: "false"
+      signature: ""
+
+console:
+  enabled: true
+  config:
+    reactAppRuntimeIssuerURI: http://localhost:31658
+    oauthClientSecret: "console-secret"

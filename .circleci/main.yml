@@ -1,0 +1,2411 @@
+# Check https://circleci.com/docs/2.0/language-go/ for more details
+version: 2.1
+
+aliases:
+  - &only-release-tags
+    branches:
+      ignore: /.*/
+    tags:
+      # will ignore nightly
+      only: /^v\d+\.\d+\.\d+(-(?!nightly)[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/
+  - &only-nightly-tags
+    branches:
+      ignore: /.*/
+    tags:
+      only: /^v\d+\.\d+\.\d+-(nightly)+(\.[0-9A-Za-z-]+)*?$/
+  - &only-alpha-tags
+    branches:
+      ignore: /.*/
+    tags:
+      only: /^v\d+\.\d+\.\d+-alpha+(\.[0-9A-Za-z-]+)*?$/
+
+orbs:
+  go: circleci/go@1.7.1
+  gcp-cli: circleci/gcp-cli@2.4.1
+  gh: circleci/github-cli@2.1
+  codecov: codecov/codecov@1.1.0
+  pulumi: pulumi/pulumi@2.1.0
+  aws-cli: circleci/aws-cli@3.1.1
+  node: circleci/node@5.0.2
+  kubernetes: circleci/kubernetes@1.3.0
+  aws-eks: circleci/aws-eks@2.2.0
+  tools: gotest/tools@0.0.14
+  browser-tools: circleci/browser-tools@1.2.3
+
+parameters:
+  machine_image:
+    type: string
+    default: ubuntu-2404:2024.05.1
+  ci_runner_image:
+    type: string
+    default: docker.io/elephra/ci-runner:20240614-f19663ebdd4f8a08829ef251b9375c594ad866fe@sha256:1446c14f98c9de7de078ee7b5dac34643e138d1c190be9558f49cfa731206e3c
+  go-version:
+    type: string
+    default: "1.23.1"
+  go-releaser-version:
+    type: string
+    default: "1.17.1"
+  kubernetes-version:
+    type: string
+    default: "v1.29.2"
+  run_load_tests:
+    type: boolean
+    default: false
+  run-jupyter-jobs:
+    type: boolean
+    default: false
+  run-core-jobs:
+    type: boolean
+    default: false
+  run-python-sdk-jobs:
+    type: boolean
+    default: false
+  run-label-studio-jobs:
+    type: boolean
+    default: false
+  run-console-jobs:
+    type: boolean
+    default: false
+
+executors:
+  docker-go:
+    docker:
+      - image: cimg/go:<< pipeline.parameters.go-version >>
+  python:
+    docker:
+      - image: cimg/python:3.10-node
+  small-node:
+    resource_class: small
+    docker:
+      - image: cimg/node:20.11.0
+  medium-node:
+    resource_class: medium
+    docker:
+      - image: cimg/node:20.11.0
+  xlarge-node:
+    resource_class: xlarge
+    docker:
+      - image: cimg/node:20.11.0
+
+jobs:
+  static-go-checks:
+    resource_class: xlarge
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    environment:
+      GOPROXY: https://proxy.golang.org
+      TEST_RESULTS: /tmp/test-results
+    steps:
+      - checkout
+      - run:
+          name: Collect node stats
+          command: sar 10 -BbdHwzS -I SUM -n DEV -q -r ALL -u ALL -h
+          background: true
+      - run:
+          name: setup env vars
+          command: |
+            echo 'export GOCACHE=/home/circleci/.gocache' >> $BASH_ENV
+            echo 'export GOPATH=/home/circleci/.go_workspace' >> $BASH_ENV
+
+            echo 'export PATH=/home/circleci/project/cached-deps:$PATH' >> $BASH_ENV
+            echo 'export PATH=$GOPATH/bin:$PATH' >> $BASH_ENV
+            if [[ "$CIRCLE_BRANCH" -eq "" ]] && [[ "$CIRCLE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(.*) ]]
+            then
+              echo 'export TEST_IMAGE_SHA=$CIRCLE_SHA1' >> $BASH_ENV
+            else
+              echo 'export TEST_IMAGE_SHA=cover-$CIRCLE_SHA1' >> $BASH_ENV
+            fi
+      - restore_cache:
+          keys:
+            - pach-build-dependencies-v2-{{ arch }}-{{ checksum "etc/testing/circle/install.sh" }}
+      - run: etc/testing/circle/install.sh
+      - save_cache:
+          key: pach-build-dependencies-v2-{{ arch }}-{{ checksum "etc/testing/circle/install.sh" }}
+          paths:
+            - cached-deps/
+      - run: mkdir ${TEST_RESULTS}
+      # The build cache will grow indefinitely, so we rotate the cache once a week.
+      # This ensures the time to restore the cache isn't longer than the speedup in compilation.
+      - run: "echo $(($(date +%s)/604800)) > current_week"
+      - restore_cache:
+          keys:
+            - pach-go-build-cache-v1-{{ arch }}-{{ .Branch }}-{{ checksum "current_week" }}
+            - pach-go-build-cache-v1-master-{{ arch }}-{{ checksum "current_week" }}
+      # Only restore the module cache based on an exact match for go.sum.
+      # This also avoids accumulating old versions of modules over time.
+      - restore_cache:
+          keys:
+            - pach-go-mod-cache-v2-{{ arch }}-{{ checksum "go.sum" }}
+      - go/install:
+          version: << pipeline.parameters.go-version >>
+      - save_cache:
+          key: pach-go-mod-cache-v2-{{ arch }}-{{ checksum "go.sum" }}
+          paths:
+            - /home/circleci/.go_workspace/pkg/mod
+      - save_cache:
+          key: pach-go-build-cache-v1-{{ arch }}-{{ .Branch }}-{{ checksum "current_week" }}
+          paths:
+            - /home/circleci/.gocache
+      - tools/mod-tidy-check
+      - run:
+          no_output_timeout: 20m
+          command: etc/testing/circle/run_ci_linters.sh | ts '%Y-%m-%dT%H:%M:%S'
+  integration-tests:
+    resource_class: 2xlarge
+    parallelism: 9
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    environment:
+      GOPROXY: https://proxy.golang.org
+      TEST_RESULTS: /tmp/test-results
+    steps:
+      - checkout
+      - run:
+          name: Collect node stats
+          command: sar 10 -BbdHwzS -I SUM -n DEV -q -r ALL -u ALL -h
+          background: true
+      - run:
+          name: setup env vars
+          command: |
+            echo 'export GOCACHE=/home/circleci/.gocache' >> $BASH_ENV
+            echo 'export GOPATH=/home/circleci/.go_workspace' >> $BASH_ENV
+
+            echo 'export PATH=/home/circleci/project/cached-deps:$PATH' >> $BASH_ENV
+            echo 'export PATH=$GOPATH/bin:$PATH' >> $BASH_ENV
+            echo 'export RUNNER_INDEX="$CIRCLE_NODE_INDEX"' >> $BASH_ENV
+
+            if [[ "$CIRCLE_BRANCH" -eq "" ]] && [[ "$CIRCLE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(.*) ]]
+            then
+              echo 'export TEST_IMAGE_SHA=$CIRCLE_SHA1' >> $BASH_ENV
+            else
+              echo 'export TEST_IMAGE_SHA=cover-$CIRCLE_SHA1' >> $BASH_ENV
+            fi
+      - restore_cache:
+          keys:
+            - pach-build-dependencies-v2-{{ arch }}-{{ checksum "etc/testing/circle/install.sh" }}
+      - run: etc/testing/circle/install.sh
+      - install-go-releaser
+      - save_cache:
+          key: pach-build-dependencies-v2-{{ arch }}-{{ checksum "etc/testing/circle/install.sh" }}
+          paths:
+            - cached-deps/
+      - run: mkdir ${TEST_RESULTS}
+      - start-minikube-2xlarge
+      # The build cache will grow indefinitely, so we rotate the cache once a week.
+      # This ensures the time to restore the cache isn't longer than the speedup in compilation.
+      - run: "echo $(($(date +%s)/604800)) > current_week"
+      - restore_cache:
+          keys:
+            - pach-go-build-cache-v1-{{ arch }}-{{ .Branch }}-{{ checksum "current_week" }}
+            - pach-go-build-cache-v1-master-{{ arch }}-{{ checksum "current_week" }}
+
+      # Only restore the module cache based on an exact match for go.sum.
+      # This also avoids accumulating old versions of modules over time.
+      - restore_cache:
+          keys:
+            - pach-go-mod-cache-v2-{{ arch }}-{{ checksum "go.sum" }}
+      - go/install:
+          version: << pipeline.parameters.go-version >>
+      - run: go install gotest.tools/gotestsum@latest
+      - run: CGO_ENABLED=0 GOMAXPROCS=2 go install ./src/server/cmd/pachctl
+      - run: go mod download
+      - save_cache:
+          key: pach-go-mod-cache-v2-{{ arch }}-{{ checksum "go.sum" }}
+          paths:
+            - /home/circleci/.go_workspace/pkg/mod
+      - save_cache:
+          key: pach-go-build-cache-v1-{{ arch }}-{{ .Branch }}-{{ checksum "current_week" }}
+          paths:
+            - /home/circleci/.gocache
+      - run:
+          name: Collect tests to run
+          command: GOMAXPROCS=2 ELEPHRA_LOG_LEVEL="debug" go run ./src/testing/cmds/harness/test-collector/main.go -tags=k8s -file=tests_to_run_k8s.csv -procs=24
+          background: true
+      - wait-for-docker
+      - run: etc/testing/circle/wait-minikube.sh
+      - run:
+          name: Collect kube events
+          command: kubectl get events -o wide --watch --all-namespaces | ts '%Y-%m-%dT%H:%M:%S'
+          background: true
+      - run:
+          name: Install minio
+          command: kubectl apply -f etc/testing/minio.yaml
+      - run:
+          name: Install prom # Make Launch stats
+          command: kubectl apply --filename etc/kubernetes-prometheus -R
+      - run:
+          name: Wait for docker images to be built
+          command: etc/testing/circle/wait_for_docker_images.sh
+      - run:
+          no_output_timeout: 30m
+          name: Run Go Integration Tests
+          command: |-
+            PROM_PORT=$(kubectl --namespace=monitoring get svc/prometheus -o json | jq -r .spec.ports[0].nodePort)
+            export PROM_PORT
+
+            # enterprise test setup
+            VM_IP="$(minikube ip)"
+            export VM_IP
+            ENTERPRISE_PORT="31650"
+            export ENTEPRRISE_PORT
+            echo "{\"pachd_address\": \"grpc://${VM_IP}:${ENTERPRISE_PORT}\", \"source\": 2}" | pachctl config set context "enterprise" --overwrite
+            pachctl config set active-enterprise-context enterprise
+            go install -v ./src/testing/match
+            pachctl config update context "$(pachctl config get active-context)" --pachd-address="$(minikube ip):30650"
+
+            # minikube status check
+            minikube status
+            kubectl version
+
+            # add repo for upgrade tests that use docker images instead of local-built images
+            helm repo add elephra https://helm.elephra.com
+            helm repo update
+            # any tests that build images will do it directly in minikube's docker registry
+            eval "$(minikube docker-env)"
+
+            GOMEMLIMIT=16000MiB go run src/testing/cmds/harness/test-runner/main.go \
+              -file=tests_to_run_k8s.csv \
+              -tags=k8s \
+              -shard=$CIRCLE_NODE_INDEX \
+              -total-shards=$CIRCLE_NODE_TOTAL \
+              -threads=7 \
+              -gotestsum-args="--format=testdox" \
+              -gotest-args="-parallel=4 -timeout=30m -cover -test.gocoverdir=\"$TEST_RESULTS\" -covermode=atomic -coverpkg=./..."
+      - run:
+          name: Format code coverage
+          when: always
+          command: etc/testing/circle/format-coverage.sh
+      - collect-test-results
+      - run:
+          name: Dump debugging info in case of failure
+          when: on_fail
+          command: etc/testing/circle/kube_debug.sh
+      - store_test_results:
+          path: "/tmp/test-results/circle"
+      - store_artifacts:
+          path: /tmp/test-results
+      - codecov/upload:
+          file: /tmp/test-results/coverage.txt
+  helm-tests:
+    resource_class: large
+    docker:
+      - image: << pipeline.parameters.ci_runner_image >>
+    steps:
+      - checkout
+      - run: bazel test --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //etc/helm/...
+      - run:
+          command: cp -a bazel-testlogs/ /tmp/bazel-testlogs # store_test_results can't handle bazel-testlogs being a symlink
+          when: always
+      - store_test_results:
+          path: /tmp/bazel-testlogs/
+  helm-build:
+    docker:
+      - image: quay.io/helmpack/chart-releaser:v1.2.1
+    steps:
+      - checkout
+      - run:
+          name: install yq
+          command: |
+            wget https://github.com/mikefarah/yq/releases/download/v4.23.1/yq_linux_amd64
+            mv yq_linux_amd64 /usr/local/bin/yq
+            chmod +x /usr/local/bin/yq
+      - run:
+          name: install helm
+          command: |
+            wget -q https://get.helm.sh/helm-v3.14.2-linux-amd64.tar.gz -O - | tar -xzO linux-amd64/helm > /usr/local/bin/helm && chmod +x /usr/local/bin/helm
+      - run:
+          name: make cr release dirs
+          command: |
+            mkdir -p cr-release-packages/official
+            mkdir -p cr-release-packages/local_template
+            mkdir -p cr-release-packages/preview
+      - run:
+          name: package release helm chart
+          command: |
+            if [[ "$CIRCLE_TAG" =~ v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+ ]]
+            then
+              export CONSOLE_VERSION=${CIRCLE_TAG:1}
+              yq e -i '.console.image.tag=env(CONSOLE_VERSION)' etc/helm/elephra/values.yaml
+            fi
+            helm package -d cr-release-packages/official --version ${CIRCLE_TAG:1} --app-version ${CIRCLE_TAG:1} etc/helm/elephra
+      - run:
+          name: generate dd template
+          command: |
+            tar -xvzf cr-release-packages/official/elephra-${CIRCLE_TAG:1}.tgz
+            { helm template elephra --set deployTarget=LOCAL --set proxy.enabled=true --set proxy.service.type=LoadBalancer --set pachd.clusterDeploymentID=local-pach --no-hooks --version=${CIRCLE_TAG:1} ; } > cr-release-packages/local_template/pach_local_${CIRCLE_TAG:1}.yaml
+      - run:
+          name: mark extra chart pre-release
+          command: |
+            yq e -i '.annotations."artifacthub.io/prerelease"="true"' etc/helm/elephra/Chart.yaml
+      - run:
+          name: package pre-release helm chart
+          command: |
+            if [[ "$CIRCLE_TAG" =~ v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+ ]]
+            then
+              export CONSOLE_VERSION=${CIRCLE_TAG:1}
+              yq e -i '.console.image.tag=env(CONSOLE_VERSION)' etc/helm/elephra/values.yaml
+            fi
+            helm package -d cr-release-packages/preview --version ${CIRCLE_TAG:1}-${CIRCLE_SHA1} --app-version ${CIRCLE_TAG:1} etc/helm/elephra
+      - persist_to_workspace:
+          root: .
+          paths:
+            - cr-release-packages/*
+  helm-publish:
+    parameters:
+      preview:
+        type: boolean
+        default: false
+    docker:
+      - image: quay.io/helmpack/chart-releaser:v1.2.1
+    steps:
+      - attach_workspace:
+          at: ./
+      - run:
+          name: download and install helm
+          command: |
+            wget -q https://get.helm.sh/helm-v3.14.2-linux-amd64.tar.gz -O - | tar -xzO linux-amd64/helm > /usr/local/bin/helm && chmod +x /usr/local/bin/helm
+      # Set CR_Token to GH Personal Access Token (Found in elephrabuildbot GH Acount)
+      # The cr index step below will commit back to the repo (via https + GH Token) need to configure git for the commit
+      - run:
+          name: set git bot user
+          command: |
+            git config --global user.email buildbot@elephra.io
+      - run:
+          name: set get bot config
+          command: |
+            git config --global user.name buildbot
+      - run:
+          # the helmchart git repo hosts the helm repository (gh-pages) Chart releaser only supports https clone, not ssh
+          name: Clone Helmchart Repo
+          command: git clone https://github.com/elephra/helmchart.git helmchart
+      - when:
+          condition:
+            and:
+              - equal: [true, << parameters.preview >>]
+          steps:
+            - run:
+                name: publish preview helm chart
+                command: |
+                  cr upload -o elephra -r helmchart --package-path cr-release-packages/preview --skip-existing
+                  cd helmchart && cr index -o elephra -r helmchart -c https://helm.elephra.com --package-path ../cr-release-packages/preview --push
+      - when:
+          condition:
+            and:
+              - equal: [false, << parameters.preview >>]
+          steps:
+            - run:
+                name: publish official helm chart
+                command: |
+                  cr upload -o elephra -r helmchart --package-path cr-release-packages/official --skip-existing
+                  cd helmchart && cr index -o elephra -r helmchart -c https://helm.elephra.com --package-path ../cr-release-packages/official --push
+  nightly-load:
+    parameters:
+      bucket:
+        type: string
+      env:
+        type: string
+    resource_class: large
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    environment:
+      TEST_ENV: << parameters.env >>
+      BUCKET: << parameters.bucket >>
+      GOOGLE_PROJECT_ID: build-release-001
+      GOOGLE_COMPUTE_ZONE: us-east1-b
+      GOOGLE_COMPUTE_REGION: us-east1
+    steps:
+      - attach_workspace:
+          at: /tmp/workspace
+      - checkout
+      - gcp-cli/initialize
+      - go/install:
+          version: << pipeline.parameters.go-version >>
+      - install-pulumi-deps
+      - run: |
+          echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          command: etc/testing/circle/run_all_load_tests.sh
+          no_output_timeout: 1h
+      - install-go-releaser
+      - run:
+          name: Destroy test env on fail
+          command: |
+            sleep 300 #wait for CNI warm pool population to acquiesce before destroy
+            pulumi destroy --yes --stack << parameters.env >> --cwd etc/testing/circle/workloads/pulumi/aws
+          when: on_fail
+      - store_artifacts:
+          path: /tmp/debug-dump
+          destination: debug-dump
+  rootless:
+    resource_class: xlarge
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    environment:
+      TEST_RESULTS: /tmp/test-results
+    steps:
+      - checkout
+      - go/install:
+          version: << pipeline.parameters.go-version >>
+      - run:
+          name: setup env vars
+          command: |
+            echo 'export GOCACHE=/home/circleci/.gocache' >> $BASH_ENV
+            echo 'export GOPATH=/home/circleci/.go_workspace' >> $BASH_ENV
+
+            echo 'export PATH=/home/circleci/project/cached-deps:$PATH' >> $BASH_ENV
+            echo 'export PATH=$GOPATH/bin:$PATH' >> $BASH_ENV
+            echo 'export TEST_IMAGE_SHA=$CIRCLE_SHA1' >> $BASH_ENV
+      - run: etc/testing/circle/install.sh
+      - install-go-releaser
+      - run:
+          name: Collect node stats
+          command: sar 10 -BbdHwzS -I SUM -n DEV -q -r ALL -u ALL -h
+          background: true
+      - run: mkdir ${TEST_RESULTS}
+      - wait-for-docker
+      - start-minikube-large
+      - run:
+          name: Wait for docker images to be built
+          command: etc/testing/circle/wait_for_docker_images.sh
+      - run: etc/testing/circle/wait-minikube.sh
+      - run: etc/testing/circle/rootless_test.sh | ts '%Y-%m-%dT%H:%M:%S'
+      - run:
+          name: Format test results for upload
+          command: go tool test2json -t < "/tmp/go-test-results.txt" > "${TEST_RESULTS}/go-test-results.jsonl" || true
+          when: always
+      - run:
+          name: Format code coverage
+          when: always
+          command: etc/testing/circle/format-coverage.sh
+      - store_artifacts:
+          path: /tmp/test-results
+          destination: raw-test-output
+      - run:
+          name: Dump debugging info in case of failure
+          when: on_fail
+          command: etc/testing/circle/kube_debug.sh
+      - collect-test-results
+      - codecov/upload:
+          file: /tmp/test-results/coverage.txt
+  deploy-tests: # run only arm64 now that integration test runs these
+    parameters:
+      num_executors:
+        type: integer
+        default: 2
+      resource_class:
+        type: string
+        default: large
+      arch:
+        type: string
+        default: arm64
+    resource_class: << parameters.resource_class >>
+    parallelism: << parameters.num_executors >>
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    environment:
+      TEST_RESULTS: /tmp/test-results
+    steps:
+      - checkout
+      # go/install doesn't support arm64 yet
+      - run:
+          name: install go
+          command: |
+            sudo rm -rf /usr/local/go && curl --fail --location -sS "https://dl.google.com/go/go<< pipeline.parameters.go-version >>.linux-<< parameters.arch >>.tar.gz" | sudo tar --no-same-owner -xz -C /usr/local
+            echo "export PATH=$PATH:/usr/local/go/bin" >> "$BASH_ENV"
+            sudo chown -R "$(whoami)": /usr/local/go
+            echo "Installed " && go version
+      - run:
+          name: setup env vars
+          command: |
+            echo 'export GOCACHE=/home/circleci/.gocache' >> $BASH_ENV
+            echo 'export GOPATH=/home/circleci/.go_workspace' >> $BASH_ENV
+
+            echo 'export PATH=/home/circleci/project/cached-deps:$PATH' >> $BASH_ENV
+            echo 'export PATH=$GOPATH/bin:$PATH' >> $BASH_ENV
+            if [[ "$CIRCLE_BRANCH" -eq "" ]] && [[ "$CIRCLE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(.*) ]]
+            then
+              echo 'export TEST_IMAGE_SHA=$CIRCLE_SHA1' >> $BASH_ENV
+            else
+              echo 'export TEST_IMAGE_SHA=cover-$CIRCLE_SHA1' >> $BASH_ENV
+            fi
+      - restore_cache:
+          keys:
+            - pach-build-dependencies-v2-{{ arch }}-{{ checksum "etc/testing/circle/install.sh" }}
+      - run: etc/testing/circle/install.sh
+      - run:
+          name: Collect node stats
+          command: sar 10 -BbdHwzS -I SUM -n DEV -q -r ALL -u ALL -h
+          background: true
+      - run: mkdir -p "${TEST_RESULTS}"
+      - wait-for-docker
+      - start-minikube-large
+      # The build cache will grow indefinitely, so we rotate the cache once a week.
+      # This ensures the time to restore the cache isn't longer than the speedup in compilation.
+      - run: "echo $(($(date +%s)/604800)) > current_week"
+      - restore_cache:
+          keys:
+            - pach-go-build-cache-v1-{{ arch }}-{{ .Branch }}-{{ checksum "current_week" }}
+            - pach-go-build-cache-v1-master-{{ arch }}-{{ checksum "current_week" }}
+      # Only restore the module cache based on an exact match for go.sum.
+      # This also avoids accumulating old versions of modules over time.
+      # Note: This gets saves in the main test runs, no need to save here
+      - restore_cache:
+          keys:
+            - pach-go-mod-cache-v2-{{ arch }}-{{ checksum "go.sum" }}
+      - run: make install # Install pachctl
+      - save_cache:
+          key: pach-go-build-cache-v1-{{ arch }}-{{ .Branch }}-{{ checksum "current_week" }}
+          paths:
+            - /home/circleci/.gocache
+      - run:
+          name: Wait for docker images to be built
+          command: etc/testing/circle/wait_for_docker_images.sh
+      - run: etc/testing/circle/wait-minikube.sh
+      - run: go install gotest.tools/gotestsum@latest
+      - run:
+          name: Run Tests
+          command: etc/testing/circle/deploy_test.sh | ts '%Y-%m-%dT%H:%M:%S'
+      - run:
+          command: etc/testing/circle/upload_stats.sh
+          when: always
+      - run:
+          name: Dump debugging info in case of failure
+          when: on_fail
+          command: etc/testing/circle/kube_debug.sh
+      - run:
+          name: Format code coverage
+          when: always
+          command: etc/testing/circle/format-coverage.sh
+      - store_test_results:
+          path: /tmp/test-results
+      - store_artifacts:
+          path: /tmp/test-results
+      - collect-test-results
+      - codecov/upload:
+          file: /tmp/test-results/coverage.txt
+  build-docker-images:
+    # This builds a tree that can be released, and then builds and pushes docker images.  The name
+    # is kept for compatability but it is wrong.
+    parameters:
+      appVersion:
+        type: string
+        default: "0.0.0"
+      enableCoverage:
+        type: boolean
+        default: false
+    machine:
+      image: << pipeline.parameters.machine_image >>
+      docker_layer_caching: true
+    resource_class: 2xlarge
+    steps:
+      - go/install:
+          version: << pipeline.parameters.go-version >>
+      - checkout
+      - run:
+          name: Download utilities
+          command: |
+            sudo apt update
+            sudo apt install binfmt-support qemu-user-static
+      - install-go-releaser
+      - install-bazel
+      - run:
+          name: elephrabuildbot docker login
+          command: |
+            echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: Build Docker
+          command: |
+            v=<< parameters.appVersion >>
+            additional=${v%%-*}
+            index=${#additional}
+            make docker-build VERSION=${v} VERSION_ADDITIONAL=${v:index}
+
+            if << parameters.enableCoverage >>
+            then
+              bazel run --stamp --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //oci:push_coverage
+            else
+              bazel run --stamp --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //oci:push
+            fi
+      - persist_to_workspace:
+          root: ../
+          paths:
+            - dist-pach/docker/*
+  build-only-docker-images:
+    # This builds only docker images, no dist-pach bundle.
+    parameters:
+      enableCoverage:
+        type: boolean
+        default: false
+    machine:
+      image: << pipeline.parameters.machine_image >>
+      docker_layer_caching: true
+    resource_class: 2xlarge
+    steps:
+      - checkout
+      - install-bazel
+      - run:
+          name: elephrabuildbot docker login
+          command: |
+            echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: Build Docker
+          command: |
+            if << parameters.enableCoverage >>
+            then
+              bazel run --stamp --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //oci:push_coverage
+            else
+              bazel run --stamp --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //oci:push
+            fi
+  build-pachctl-bin:
+    parameters:
+      version:
+        type: string
+      upload:
+        description: Determines if this job should perform an extra step to upload bin to a gcp bucket.
+        type: boolean
+        default: false
+    resource_class: large
+    executor: docker-go
+    steps:
+      - checkout
+      - run:
+          name: Download utilities
+          command: |
+            mkdir -p /home/circleci/bin
+            wget https://github.com/chainlink/gcsupload/releases/download/v0.2.0/gcsupload_0.2.0_Linux_x86_64.tar.gz
+            tar zxvf gcsupload_0.2.0_Linux_x86_64.tar.gz -C /home/circleci/bin gcsupload
+            rm -rf gcsupload_0.2.0_Linux_x86_64.tar.gz
+            echo 'export PATH=/home/circle/bin:$PATH' >> $BASH_ENV
+      # The build cache will grow indefinitely, so we rotate the cache once a week.
+      # This ensures the time to restore the cache isn't longer than the speedup in compilation.
+      - run: "echo $(($(date +%s)/604800)) > current_week"
+      - restore_cache:
+          keys:
+            - pachctl-build-cache-v1-{{ .Branch }}-{{ checksum "current_week" }}
+            - pachctl-build-cache-v1-master-{{ checksum "current_week" }}
+      - install-go-releaser
+      - when:
+          condition:
+            and:
+              - equal: [true, << parameters.upload >>]
+          steps:
+            - run:
+                name: build pachctl bin
+                description: Builds and uploads pachctl amd64 binary for extensions with a git commit SHA.
+                command: |
+                  make release-pachctl GORELSNAP=--snapshot VERSION=<< parameters.version >>
+            - run:
+                name: upload pachctl binaries
+                command: |
+                  echo $PACHCTL_GOOGLE_UPLOAD_CREDS > /home/circleci/gcpcreds.json
+                  cd /home/circleci/dist-pach/pachctl/
+                  gcsupload -b elephra-builds -f `find * -name \*amd64.tar.gz` -k /home/circleci/gcpcreds.json
+                  rm /home/circleci/gcpcreds.json
+      - when:
+          condition:
+            and:
+              - equal: [false, << parameters.upload >>]
+          steps:
+            - run:
+                name: build pachctl bin
+                description: Builds and prepares all pachctl binaries for release.
+                command: |
+                  v=<< parameters.version >>
+                  additional=${v%%-*}
+                  index=${#additional}
+                  make release-pachctl GORELSNAP=--snapshot VERSION=${v} VERSION_ADDITIONAL=${v:index}
+            - persist_to_workspace:
+                root: ../
+                paths:
+                  - dist-pach/*
+      - save_cache:
+          key: pachctl-build-cache-v1-{{ .Branch }}-{{ checksum "current_week" }}
+          paths:
+            - /home/circleci/.cache # Note, this is different from the cache location for the machine executors
+  check-prettier:
+    docker:
+      - image: cimg/node:20.11.0
+    steps:
+      - checkout
+      - run: sudo npm install -g prettier
+      - run: prettier -c etc/helm/elephra/values.yaml .circleci/config.yml .circleci/main.yml
+  test-envoy:
+    docker:
+      - image: envoyproxy/envoy:v1.29.3
+        entrypoint: /bin/sh
+    steps:
+      - run: apt update
+      - run: DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true apt install -y make wget git ssh
+      - checkout
+      - run: wget https://github.com/google/jsonnet/releases/download/v0.17.0/jsonnet-bin-v0.17.0-linux.tar.gz
+      - run: tar xzvf jsonnet-bin-v0.17.0-linux.tar.gz
+      - run: mv jsonnet jsonnetfmt /usr/local/bin
+      - run: make -C etc/generate-envoy-config test
+  jupyter-extension-test:
+    docker:
+      - image: cimg/node:20.11.0
+    resource_class: large
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - install-bazel
+      # Install and cache Node dependencies
+      - restore_cache:
+          keys:
+            - node-cache-v3-{{ checksum "package-lock.json" }}
+            - node-cache-v3
+      - run:
+          name: "Install npm packages"
+          command: |
+            npm ci
+      - save_cache:
+          key: node-cache-v3-{{ checksum "package-lock.json" }}
+          paths:
+            - "node_modules"
+      - run:
+          name: "Install Python dependencies"
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} :venv
+      - run:
+          name: "Build and test the extension"
+          command: |
+            set -eux
+
+            . venv/bin/activate
+            npm run eslint:check
+
+            # Run Python unit tests
+            mkdir -p test-results
+            # pytest -v \
+            #   --ignore jupyterlab_elephra/tests/test_integrations.py \
+            #   --junitxml=test-results/junit.xml \
+            #   jupyterlab_elephra
+
+            check-manifest -v
+      - store_test_results:
+          path: test-results
+      - store_artifacts:
+          path: test-results
+
+  jupyter-extension-integration-test:
+    resource_class: xlarge
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - install-bazel
+      - install-jupyter-test-deps
+      - run: # Convert to bazel: INT-1201
+          name: "Integration tests"
+          command: |
+            set -eux
+            python3 -m venv venv
+            . venv/bin/activate
+            python3 -m pip install '.'
+            python3 -m pip install -r requirements-dev.txt
+
+            mkdir pfs
+            export PFS_MOUNT_DIR=$(pwd)/pfs
+
+            # Run integration tests
+            mkdir -p test-results
+            pytest -v \
+              --junitxml=test-results/junit.xml \
+              jupyterlab_elephra/tests
+      - store_test_results:
+          path: test-results
+      - store_artifacts:
+          path: test-results
+
+  jupyter-extension-e2e-test:
+    resource_class: xlarge
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - install-bazel
+      - install-jupyter-test-deps
+      - run:
+          name: "e2e tests"
+          command: |
+            set -eux
+
+            python3 -m venv venv
+            . venv/bin/activate
+            python -m pip install pip==24.0
+
+            pip install jupyterlab==4.0.11
+            pip install `find dist/ -name \*.whl`
+
+            # Install just what need to run cypress tests
+            npm install cypress@^10.11.0
+            npm install start-server-and-test@^1.14.0
+
+            # Enable the examples extension
+            mkdir -p /home/circleci/.jupyter/labconfig
+            cp ./scripts/page_config.json /home/circleci/.jupyter/labconfig
+
+            pachctl create repo images
+            pachctl put file images@master:liberty.png -f https://docs.elephra.com/images/mldm/opencv/liberty.jpg
+            pachctl put file images@branch:branch.png -f https://docs.elephra.com/images/mldm/opencv/liberty.jpg
+            pachctl list repo
+
+            mkdir pfs
+            export PFS_MOUNT_DIR=$(pwd)/pfs
+            CI=true CYPRESS_RECORD_KEY=$JUPYTERLAB_ELEPHRA_CYPRESS_RECORD_KEY npm run e2e
+      - when:
+          condition: on_fail
+          steps:
+            - store_artifacts:
+                path: cypress/videos/
+            - store_artifacts:
+                path: cypress/screenshots/
+
+  jupyter-extension-frontend-test:
+    resource_class: xlarge
+    docker:
+      - image: cimg/node:20.11.0
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - run: npm ci
+      - run: npm run test
+
+  jupyter-extension-build:
+    executor: python
+    resource_class: large
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+
+      - run:
+          name: Install JQ
+          command: |
+            wget https://github.com/stedolan/jq/releases/download/jq-1.6/jq-linux64
+            chmod +x jq-linux64
+            mv jq-linux64 /home/circleci/bin/jq
+      - run:
+          name: Set version
+          command: |
+            if [[ ! -z $CIRCLE_TAG ]];
+            then
+                contents="$(jq --arg version ${CIRCLE_TAG:1} '.version = $version' package.json)" && echo "${contents}" > package.json
+            fi
+      - install-bazel
+      - run:
+          name: "Install Python dependencies"
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} :venv
+
+      # Install and cache Node dependencies
+      - restore_cache:
+          keys:
+            - node-cache-v3-{{ checksum "package-lock.json" }}
+            - node-cache-v3
+      - run:
+          name: "Install npm packages"
+          command: |
+            npm ci
+      - save_cache:
+          key: node-cache-v3-{{ checksum "package-lock.json" }}
+          paths:
+            - "node_modules"
+
+      - run:
+          name: build
+          command: |
+            . venv/bin/activate
+            python -m build
+
+      - persist_to_workspace:
+          root: .
+          paths:
+            - dist
+
+  jupyter-extension-test-publish:
+    executor: python
+    resource_class: large
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - install-bazel
+      - run:
+          name: "Install Python dependencies"
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} :venv
+      - run:
+          name: Init .pypirc
+          command: |
+            echo -e "[testpypi]" >> ~/.pypirc
+            echo -e "username = $PYPI_USERNAME" >> ~/.pypirc
+            echo -e "password = $TEST_PYPI_PASSWORD" >> ~/.pypirc
+      - run:
+          name: Publish
+          command: |
+            . venv/bin/activate
+            twine upload --repository testpypi dist/*
+
+  jupyter-extension-publish:
+    executor: python
+    resource_class: large
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - install-bazel
+      - run:
+          name: "Install Python dependencies"
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} :venv
+      - run:
+          name: Init .pypirc
+          command: |
+            echo -e "[pypi]" >> ~/.pypirc
+            echo -e "username = $PYPI_USERNAME" >> ~/.pypirc
+            echo -e "password = $PYPI_PASSWORD" >> ~/.pypirc
+      - run:
+          name: Publish
+          command: |
+            . venv/bin/activate
+            twine upload dist/*
+
+  jupyter-extension-docker-build:
+    executor: python
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - setup_remote_docker
+      - run:
+          name: docker login
+          command: echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: Build Docker image
+          command: docker build -t elephra/notebooks-user:$CIRCLE_SHA1 .
+      - run:
+          name: Docker push
+          command: docker push elephra/notebooks-user:$CIRCLE_SHA1
+
+  jupyter-extension-docker-push-tag:
+    executor: python
+    working_directory: ~/project/jupyter-extension
+    steps:
+      - checkout:
+          path: ~/project
+      - setup_remote_docker
+      - run:
+          name: docker login
+          command: echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: docker pull
+          command: docker pull elephra/notebooks-user:$CIRCLE_SHA1
+      - run:
+          name: tag docker image
+          command: docker tag elephra/notebooks-user:$CIRCLE_SHA1 elephra/notebooks-user:$CIRCLE_TAG
+      - run:
+          name: Docker push
+          command: docker push elephra/notebooks-user:$CIRCLE_TAG
+
+  gcp-prerelease-testing:
+    resource_class: large
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    steps:
+      - checkout
+      - attach_workspace:
+          at: ./
+      - run:
+          name: echo bins
+          command: |
+            ls -la dist-pach/*
+            ls -la cr-release-packages/*
+      - run:
+          name: "test gcp examples"
+          command: |
+            etc/testing/circle/run_release_tests.sh
+          no_output_timeout: 1h
+      - store_artifacts:
+          path: /tmp/debug-dump
+          destination: debug-dump
+  aws-prerelease-testing:
+    resource_class: large
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: echo bins
+          command: |
+            ls -la /tmp/workspace/dist-pach/*
+            ls -la /tmp/workspace/cr-release-packages/*
+      - run:
+          name: "test aws examples"
+          command: |
+            etc/testing/circle/run_release_tests.sh
+          no_output_timeout: 1h
+      - install-pulumi-deps
+      - run:
+          name: Destroy test env on fail
+          command: |
+            sleep 300 #wait for CNI warm pool population to acquiesce before destroy
+            pulumi destroy --yes --stack qa1 --cwd etc/testing/circle/workloads/pulumi/aws
+          when: on_fail
+      - store_artifacts:
+          path: /tmp/debug-dump
+          destination: debug-dump
+  pulumi-aws-test-env:
+    parameters:
+      env:
+        type: string
+      action:
+        type: string
+      pachdVersion:
+        type: string
+        default: ""
+      helmChartVersion:
+        type: string
+        default: ""
+    resource_class: large
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    environment:
+      GOOGLE_PROJECT_ID: pulumi-ci
+    steps:
+      - checkout
+      - node/install
+      - kubernetes/install
+      - aws-eks/install-aws-iam-authenticator
+      - aws-cli/setup
+      - pulumi/login
+      - gcp-cli/initialize
+      - go/install:
+          version: << pipeline.parameters.go-version >>
+      - run: |
+          pulumi plugin install resource eks
+      - when:
+          condition:
+            and:
+              - equal: ["update", << parameters.action >>]
+          steps:
+            - run:
+                name: set few config values
+                command: |
+                  cd etc/testing/circle/workloads/pulumi/aws
+                  pulumi stack select elephra/core/<< parameters.env >> --create
+                  pulumi config set pachdVersion << parameters.pachdVersion >>
+                  [[ ! -z "<< parameters.helmChartVersion >>" ]] && pulumi config set helmChartVersion << parameters.helmChartVersion >>
+                  pulumi config set --secret rdsPGDBPassword ${PULUMI_TEST_DB_PW}
+                  if ! [[ "$CIRCLE_TAG" =~ v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+ ]]
+                  then
+                    pulumi config set enableConsole false
+                  fi
+            - pulumi/update:
+                stack: elephra/core/<< parameters.env >>
+                working_directory: ./etc/testing/circle/workloads/pulumi/aws/
+            - run:
+                name: gather stack output
+                command: |
+                  cd etc/testing/circle/workloads/pulumi/aws
+                  pulumi stack select elephra/core/<< parameters.env >>
+                  pulumi stack output kubeconfig > kubeconfig.yml
+                  KUBECONFIG=./kubeconfig.yml kubectl get nodes
+                  PACHD_IP=$(KUBECONFIG=./kubeconfig.yml kubectl get services --all-namespaces | grep elephra-proxy | awk '{print $5}')
+                  gcloud dns --project=pulumi-ci-334619 record-sets update << parameters.env >>.workspace.elephra.com. --type="CNAME" --zone="sandbox" --rrdatas="$PACHD_IP." --ttl="300"
+      - when:
+          condition:
+            and:
+              - equal: ["destroy", << parameters.action >>]
+          steps:
+            - run:
+                name: wait for CNI warm pool population to acquiesce before destroy
+                command: |
+                  sleep 300
+            - pulumi/destroy:
+                stack: elephra/core/<< parameters.env >>
+                working_directory: ./etc/testing/circle/workloads/pulumi/aws/
+  cust-prerelease-testing:
+    parameters:
+      customer:
+        type: string
+      env:
+        type: string
+    resource_class: large
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: echo bins
+          command: |
+            ls -la /tmp/workspace/dist-pach/*
+            ls -la /tmp/workspace/cr-release-packages/*
+      - run:
+          name: "test customer workload"
+          command: |
+            etc/testing/circle/run_cust_release_tests.sh << parameters.customer >>
+          no_output_timeout: 1h
+      - install-pulumi-deps
+      - run:
+          name: Destroy test env on fail
+          command: |
+            sleep 300 #wait for CNI warm pool population to acquiesce before destroy
+            pulumi destroy --yes --stack << parameters.env >> --cwd etc/testing/circle/workloads/pulumi/aws
+          when: on_fail
+      - store_artifacts:
+          path: /tmp/debug-dump
+          destination: debug-dump
+  release-github-draft:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - attach_workspace:
+          at: ./
+      - gh/setup:
+          version: 2.13.0
+      - run:
+          name: create github release draft
+          command: |
+            if [[ $CIRCLE_TAG == *"-"* ]];
+            then
+                echo "git tag has - assuming prerelease."
+                gh release create --draft ${CIRCLE_TAG} --title ${CIRCLE_TAG:1} ./cr-release-packages/local_template/*.yaml ./dist-pach/pachctl/pachctl_${CIRCLE_TAG:1}* ./dist-pach/docker/elephra_*_linux_amd64.tar.gz ./dist-pach/docker/elephra_*linux_arm64.tar.gz  --generate-notes --prerelease
+            else
+                echo "regular release."
+                gh release create --draft ${CIRCLE_TAG} --title ${CIRCLE_TAG:1} ./cr-release-packages/local_template/*.yaml ./dist-pach/pachctl/pachctl_${CIRCLE_TAG:1}* ./dist-pach/docker/elephra_*_linux_amd64.tar.gz ./dist-pach/docker/elephra_*linux_arm64.tar.gz --generate-notes
+            fi
+  release-github:
+    parameters:
+      repo:
+        type: string
+        default: elephra/elephra
+      tag:
+        type: string
+        default: ${CIRCLE_TAG}
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - attach_workspace:
+          at: ./
+      - gh/setup:
+          version: 2.13.0
+      - run:
+          name: create github release
+          command: |
+            gh release edit << parameters.tag >> --draft=false --repo << parameters.repo >>
+  release-docker-hub:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - setup_remote_docker:
+          docker_layer_caching: true
+      - run:
+          name: elephrabuildbot docker login
+          command: |
+            echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: Push release manifests
+          command: |
+            make UNDERLYING=$CIRCLE_SHA1 VERSION=${CIRCLE_TAG:1} docker-push
+  release-hombrew-tap:
+    executor: docker-go
+    steps:
+      - checkout
+      - add_ssh_keys:
+          fingerprints:
+            - "23:49:d3:11:ea:69:de:6f:c3:29:e3:09:ff:01:b1:f0"
+      - run:
+          name: setup elephrabuildbot git
+          command: |
+            git config --global user.email "buildbot@elephra.io"
+            git config --global user.name "elephrabuildbot"
+      - run:
+          name: update homebrew formula
+          description: updates homebrew after determining release type.
+          # this checks if it is a custom, pre, or alpha release and passes that additional string so homebrew knows to create new homebrew index.
+          # $stable instructs update_homebrew.sh to release this version as default pachctl installation
+          command: |
+            stable=$(if [[ "$CIRCLE_TAG" == *"-"* ]]; then echo 0; else echo 1; fi;)
+            ./etc/build/update_homebrew.sh ${CIRCLE_TAG:1} ${stable}
+  python-sdk-build:
+    executor: python
+    working_directory: ~/project/python-sdk
+    steps:
+      - checkout:
+          path: ~/project
+      - setup_remote_docker
+      - install-poetry
+      - run:
+          name: build
+          command: poetry build
+      - persist_to_workspace:
+          root: .
+          paths:
+            - dist/*
+  python-sdk-testing-docker-build:
+    executor: python
+    working_directory: ~/project/python-sdk
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - setup_remote_docker
+      - run:
+          name: docker login
+          command: echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: docker build
+          command: docker build -t elephra/python-sdk-ci-testing:$CIRCLE_SHA1 -f Dockerfile.datum-batching-test .
+      - run:
+          name: docker push
+          command: docker push elephra/python-sdk-ci-testing:$CIRCLE_SHA1
+  test-python-sdk:
+    resource_class: xlarge
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    working_directory: ~/project/python-sdk
+    steps:
+      - checkout:
+          path: ~/project
+      - install-minikube
+      - install-helm
+      - install-kubectl
+      - start-minikube-large
+      - attach_workspace:
+          at: ./
+      - run:
+          name: Install pachctl
+          command: |
+            sudo mv ./dist-pach/pachctl/pachctl_linux_amd64_v1/pachctl /usr/local/bin/pachctl
+      - install-poetry
+      - run: #Note: --no-ansi https://github.com/python-poetry/poetry/issues/7184
+          name: Install Python Dependencies with Poetry
+          command: poetry --no-ansi install -E cdr
+      - wait-for-minikube
+      - run:
+          name: Install minio
+          command: kubectl apply -f ../etc/testing/minio.yaml
+      - run:
+          name: Install pach
+          command: |
+            helm install pachd ../etc/helm/elephra \
+              --set deployTarget=custom \
+              --set pachd.storage.backend=AMAZON \
+              --set pachd.storage.gocdkEnabled=true \
+              --set pachd.storage.storageURL="s3://elephra-test?endpoint=minio.default.svc.cluster.local:9000&disableSSL=true&region=dummy-region" \
+              --set pachd.storage.amazon.id=minioadmin \
+              --set pachd.storage.amazon.secret=minioadmin \
+              --set proxy.service.type=NodePort \
+              --set pachd.image.tag=${CIRCLE_SHA1} \
+              --set pachd.rootToken=roottoken1234
+            kubectl create namespace enterprise --dry-run=client -o yaml | kubectl apply -f -
+            helm install pachd-enterprise ../etc/helm/elephra \
+              --namespace enterprise \
+              --set deployTarget=custom \
+              --set pachd.storage.backend=AMAZON \
+              --set pachd.storage.gocdkEnabled=true \
+              --set pachd.storage.storageURL="s3://elephra-test?endpoint=minio.default.svc.cluster.local:9000&disableSSL=true&region=dummy-region" \
+              --set pachd.storage.amazon.id=minioadmin \
+              --set pachd.storage.amazon.secret=minioadmin \
+              --set proxy.service.type=NodePort \
+              --set pachd.image.tag=${CIRCLE_SHA1} \
+              --set proxy.service.httpNodePort=30081 \
+              --set pachd.rootToken=roottoken1234
+      - run:
+          name: Wait for pach # need to wait before testing kubectl as pach is not visible to kubectl yet
+          command: |
+            sleep 20
+            kubectl wait -A --for=condition=ready pod -l app=pachd --timeout=5m
+            until poetry run elephra-sdk-check-connection "$(minikube ip):30080"; do sleep 5; done
+            until poetry run elephra-sdk-check-connection "$(minikube ip):30081"; do sleep 5; done
+      - run:
+          name: Pachd Logs
+          command: kubectl logs -f -l app=pachd
+          background: true
+      - run:
+          name: kubectl port-forward for minio
+          command: kubectl port-forward service/minio 9000:9000
+          background: true
+      - run:
+          name: Run Tests
+          command: |
+            PACH_PYTHON_TEST_HOST="$(minikube ip)" \
+            PACH_PYTHON_TEST_PORT="30080" \
+            PACH_PYTHON_TEST_PORT_ENTERPRISE="30081" \
+            PACH_PYTHON_AUTH_TOKEN="roottoken1234" \
+            PYTHON_SDK_TESTING_IMAGE="elephra/python-sdk-ci-testing:$CIRCLE_SHA1" \
+            poetry run pytest -vvv elephra_sdk tests
+  python-sdk-test-publish:
+    executor: python
+    working_directory: ~/project/python-sdk
+    parameters:
+      version:
+        type: string
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - install-poetry
+      - run:
+          name: Publish
+          command: |
+            poetry config repositories.test-pypi https://test.pypi.org/legacy/
+            poetry version << parameters.version >>
+            poetry publish --build --repository test-pypi --username "$PYPI_USERNAME" --password "$TEST_PYPI_PASSWORD"
+  python-sdk-publish:
+    executor: python
+    working_directory: ~/project/python-sdk
+    parameters:
+      version:
+        type: string
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - install-poetry
+      - run:
+          name: Publish
+          command: |
+            poetry version << parameters.version >>
+            poetry publish --build --username "$PYPI_USERNAME" --password "$PYPI_PASSWORD_ELEPHRA_SDK"
+  build-label-studio-ci-testing-image:
+    executor: python
+    steps:
+      - setup_remote_docker:
+          docker_layer_caching: true
+      - run:
+          name: docker login
+          command: echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: Clone Label Studio repo
+          command: git clone https://github.com/elephra/label-studio.git label-studio
+      - run:
+          name: Build Docker image
+          command: |
+            cd label-studio
+            DOCKER_BUILDKIT=1 docker build -t elephra/label-studio-ci-testing:$CIRCLE_SHA1 .
+      - run:
+          name: Docker push
+          command: docker push elephra/label-studio-ci-testing:$CIRCLE_SHA1
+  test-label-studio:
+    resource_class: xlarge
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    environment:
+      LABEL_STUDIO_USERNAME: user@domain.com
+      LABEL_STUDIO_PASSWORD: pass
+      LABEL_STUDIO_USER_TOKEN: abcdef
+    working_directory: ~/project/label-studio
+    steps:
+      - checkout:
+          path: ~/project
+      - install-minikube
+      - install-helm
+      - install-kubectl
+      - start-minikube-large
+      - wait-for-minikube
+      - attach_workspace:
+          at: ./
+      - run:
+          name: Install pachctl
+          command: |
+            sudo mv ./dist-pach/pachctl/pachctl_linux_amd64_v1/pachctl /usr/local/bin/pachctl
+      - run:
+          name: Install pach
+          command: helm install pachd ../etc/helm/elephra --set deployTarget=LOCAL,pachd.image.tag=${CIRCLE_SHA1},proxy.service.type=NodePort,pachd.activateAuth=false
+      - run:
+          name: Wait for pach # need to wait before testing kubectl as pach is not visible to kubectl yet
+          command: |
+            sleep 20
+            kubectl wait --for=condition=ready pod -l app=pachd --timeout=5m
+            pachctl version
+      - run:
+          name: Run Label Studio
+          command: |
+            docker run -d -it --net="host" elephra/label-studio-ci-testing:$CIRCLE_SHA1 label-studio -b \
+            --username $LABEL_STUDIO_USERNAME \
+            --password $LABEL_STUDIO_PASSWORD \
+            --user-token $LABEL_STUDIO_USER_TOKEN
+
+            # Wait for Label Studio server to start
+            timeout=300
+            while [[ "$(curl -s -o /dev/null -w ''%{http_code}'' localhost:8080/api/projects -H "Authorization: Token $LABEL_STUDIO_USER_TOKEN")" != "200" ]]; do
+              timeout=$((timeout - 5))
+              if [ $timeout -eq 0 ]; then
+                echo "Timed out waiting for Label Studio"
+                exit 1
+              fi
+              sleep 5
+            done
+      - run:
+          name: Run tests
+          command: |
+            pip3 install -r requirements.txt
+            pip3 install ../python-sdk
+            PACHD_ADDRESS=$(minikube ip):30080 python3 -m pytest
+  bazel-style-tests:
+    resource_class: xlarge
+    docker:
+      - image: << pipeline.parameters.ci_runner_image >>
+    steps:
+      - checkout
+      - run:
+          name: Check that you ran gazelle
+          command: |
+            echo "If you see an error here, it means you forgot to `bazel run //:gazelle`"
+            bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //:gazelle --  -mode=diff
+      - run: bazel test --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //:style_tests
+      - run:
+          command: cp -a bazel-testlogs/ /tmp/bazel-testlogs # store_test_results can't handle bazel-testlogs being a symlink
+          when: always
+      - store_test_results:
+          path: /tmp/bazel-testlogs/
+  bazel-govulncheck:
+    resource_class: xlarge
+    docker:
+      - image: << pipeline.parameters.ci_runner_image >>
+    steps:
+      - checkout
+      - run: |
+          bazel test --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} \
+                     --test_env=GOMEMLIMIT=12GiB //src/testing/govulncheck:govulncheck_test
+      - run:
+          command: cp -a bazel-testlogs/ /tmp/bazel-testlogs # store_test_results can't handle bazel-testlogs being a symlink
+          when: always
+      - store_test_results:
+          path: /tmp/bazel-testlogs/
+  bazel-tests:
+    resource_class: 2xlarge+
+    docker:
+      - image: << pipeline.parameters.ci_runner_image >>
+    steps:
+      - checkout
+      - setup_remote_docker
+      - run: |
+          DOCKER_MACHINE_NAME=172.17.0.1 \
+          bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} \
+          //src/testing/cmds/dockertestenv
+      - run: |
+          SKIP_DOCKER_POSTGRES_CREATE=1 \
+          SKIP_DOCKER_MINIO_CREATE=1 \
+          DOCKER_MACHINE_NAME=172.17.0.1 \
+          bazel \
+          coverage \
+          --flaky_test_attempts=3 \
+          --config=remotecache \
+          --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} \
+          ...
+      - run:
+          command: cp -a bazel-testlogs/ /tmp/bazel-testlogs # store_test_results can't handle bazel-testlogs being a symlink
+          when: always
+      - store_test_results:
+          path: /tmp/bazel-testlogs/
+      - codecov/upload:
+          file: bazel-out/_coverage/_coverage_report.dat
+  bazel-privileged-tests:
+    resource_class: large
+    machine:
+      image: << pipeline.parameters.machine_image >>
+    steps:
+      - checkout
+      - run: cd /home/circleci/project
+      - run: mkdir /home/circleci/out
+      # Build the thing to start the database containers.
+      - run: |
+          docker run \
+          -v /home/circleci/out:/home/circleci/out \
+          -v /home/circleci/project:/home/circleci/project \
+          << pipeline.parameters.ci_runner_image >> \
+          bazel \
+          --output_base=/home/circleci/out \
+          build \
+          --config=remotecache \
+          --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} \
+          //src/testing/cmds/dockertestenv
+      # Start database containers.
+      - run: /home/circleci/out/execroot/_main/bazel-out/k8-fastbuild/bin/src/testing/cmds/dockertestenv/dockertestenv_/dockertestenv
+      # Run tests without needing to talk to the Docker daemon during the tests.
+      - run: |
+          docker run \
+          -e ENT_ACT_CODE \
+          -e SKIP_DOCKER_POSTGRES_CREATE=1 \
+          -e SKIP_DOCKER_MINIO_CREATE=1 \
+          -e DOCKER_MACHINE_NAME=172.17.0.1 \
+          -v /home/circleci/out:/home/circleci/out \
+          -v /home/circleci/project:/home/circleci/project \
+          --privileged \
+          << pipeline.parameters.ci_runner_image >> \
+          bazel \
+          --output_base=/home/circleci/out \
+          coverage \
+          --flaky_test_attempts=3 \
+          --config=remotecache \
+          --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} \
+          //:privileged_tests
+      - store_test_results:
+          path: /home/circleci/out/execroot/_main/bazel-out/k8-fastbuild/testlogs/
+      - codecov/upload:
+          file: /home/circleci/out/execroot/_main/bazel-out/_coverage/_coverage_report.dat
+  console-lint-frontend:
+    executor: small-node
+    steps:
+      - checkout
+      - run: cd ./console/frontend && npm ci
+      - run: cd ./console/frontend && npm run lint:js:no-fix
+      - run: cd ./console/frontend && npm run lint:css:no-fix
+  console-lint-backend:
+    executor: small-node
+    steps:
+      - checkout
+      - run: cd ./console/backend && npm ci
+      - run: cd ./console/backend && npm run lint:no-fix
+  console-lint-cypress:
+    executor: small-node
+    steps:
+      - checkout
+      - run: npm ci --prefix ./console/cypress
+      - run: npm run lint --prefix ./console/cypress
+  console-test-backend:
+    executor: xlarge-node
+    steps:
+      - checkout
+      - node-install-frontend-backend
+      - run: npm run test --prefix ./console/backend -- --coverage
+      - codecov/upload:
+          file: ./console/backend/coverage/lcov.info
+  console-test-frontend-components:
+    executor: xlarge-node
+    steps:
+      - checkout
+      - node-install-frontend-backend
+      - run: npm run test:components --prefix ./console/frontend
+  console-test-frontend-react:
+    executor: xlarge-node
+    steps:
+      - checkout
+      - node-install-frontend-backend
+      - run: npm run test:frontend --prefix ./console/frontend -- --coverage
+      - codecov/upload:
+          file: ./console/frontend/src/coverage/lcov.info
+  console-build:
+    executor: small-node
+    steps:
+      - checkout
+      - node-install-all
+      - run: cd console && make build
+  console-docker-build:
+    parameters:
+      resource_class:
+        type: string
+    resource_class: << parameters.resource_class >>
+    machine:
+      image: default
+    steps:
+      - checkout
+      - run:
+          name: docker login
+          command: echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: Build application Docker image
+          command: make -C ./console circle-docker-build
+  console-docker-manifest:
+    machine:
+      image: default
+    steps:
+      - checkout
+      - run:
+          name: docker login
+          command: echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: Create Multiarch Manifest
+          command: |
+            cd console
+            make circle-docker-manifest
+  console-test-docker-e2e-community-edition:
+    resource_class: xlarge
+    parallelism: 3
+    machine:
+      image: default
+    working_directory: ~/project/console
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - run: npm ci
+      - install-bazel
+      - install-console-e2e-deps
+      - run:
+          name: Install pachd without auth
+          command: |
+            export CI=false # pachdev bug; CI=true assumes docker executor, not machine executor
+            export XDG_CONFIG_HOME=${PWD}/../etc/testing/console-test-helm-values-noauth
+            unset ENT_ACT_CODE # deactivate enterprise just in case, auth now in helm values
+            bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/testing/pachdev -- push --console=${CIRCLE_SHA1} -v
+      - run: touch .env.development.local
+      - run:
+          name: Run Community Edition Cypress tests against built console image
+          command: CI=true CYPRESS_RECORD_KEY=$CONSOLE_CYPRESS_RECORD_KEY npm run cypress:ci-build-e2e
+      - store_artifacts:
+          path: /tmp/cypress-screenshots
+      - store_artifacts:
+          path: /tmp/cypress-videos
+      - store_artifacts:
+          path: /tmp/cypress-debug
+  console-test-docker-e2e-enterprise-edition:
+    resource_class: xlarge
+    parallelism: 3
+    machine:
+      image: default
+    working_directory: ~/project/console
+    steps:
+      - checkout:
+          path: ~/project
+      - attach_workspace:
+          at: .
+      - run: npm ci
+      - install-bazel
+      - install-console-e2e-deps
+      - run:
+          name: Install pachd with auth
+          command: |
+            export CI=false # pachdev bug; CI=true assumes docker executor, not machine executor
+            export XDG_CONFIG_HOME=${PWD}/../etc/testing/console-test-helm-values
+            bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/testing/pachdev -- push --console=${CIRCLE_SHA1} -v
+            mv ${HOME}/.elephra/config.json ${HOME}/.elephra/auth_config.json
+      - run: touch .env.development.local
+      - run:
+          name: Run Enterprise Edition Cypress tests against built console image
+          command: CI=true CYPRESS_RECORD_KEY=$CONSOLE_CYPRESS_RECORD_KEY npm run cypress:ci-build-auth
+      - store_artifacts:
+          path: /tmp/cypress-screenshots
+      - store_artifacts:
+          path: /tmp/cypress-videos
+  console-docker-push-tag:
+    machine:
+      image: default
+    steps:
+      - checkout
+      - run:
+          name: docker login
+          command: echo "$TMP_DOCKER" | docker login --username aisolutionsdev --password-stdin
+      - run:
+          name: docker pull
+          command: |
+            docker pull elephra/haberdashery:$CIRCLE_SHA1-amd64
+            docker pull elephra/haberdashery:$CIRCLE_SHA1-arm64
+      - run:
+          name: Docker create manifest
+          command: |
+            docker manifest create elephra/haberdashery:${CIRCLE_TAG:1} docker.io/elephra/haberdashery:$CIRCLE_SHA1-amd64 docker.io/elephra/haberdashery:$CIRCLE_SHA1-arm64
+            docker manifest annotate "elephra/haberdashery:${CIRCLE_TAG:1}" "docker.io/elephra/haberdashery:$CIRCLE_SHA1-amd64" --arch amd64
+            docker manifest annotate "elephra/haberdashery:${CIRCLE_TAG:1}" "docker.io/elephra/haberdashery:$CIRCLE_SHA1-arm64" --arch arm64
+            docker manifest inspect elephra/haberdashery:${CIRCLE_TAG:1}
+      - run:
+          name: Docker push manifest
+          command: docker manifest push elephra/haberdashery:${CIRCLE_TAG:1}
+workflows:
+  functional-tests:
+    when:
+      or:
+        - << pipeline.parameters.run-core-jobs >>
+        - << pipeline.parameters.run-jupyter-jobs >>
+        - << pipeline.parameters.run-console-jobs >>
+    jobs:
+      - build-only-docker-images
+      - build-only-docker-images:
+          enableCoverage: true
+      - bazel-tests
+      - bazel-privileged-tests
+      - integration-tests
+  linting:
+    when: << pipeline.parameters.run-core-jobs >>
+    jobs:
+      - check-prettier
+      - bazel-style-tests
+      - bazel-govulncheck
+      - static-go-checks
+      - test-envoy
+  helm-tests:
+    when: << pipeline.parameters.run-core-jobs >>
+    jobs:
+      - helm-tests
+  nightly_load_tests:
+    when: << pipeline.parameters.run_load_tests >>
+    jobs:
+      - build-docker-images
+      - pulumi-aws-test-env:
+          name: create-aws-test-env-LOAD1
+          pachdVersion: $CIRCLE_SHA1
+          action: update
+          env: LOAD1
+          requires:
+            - build-docker-images
+      - pulumi-aws-test-env:
+          name: create-aws-test-env-LOAD2
+          pachdVersion: $CIRCLE_SHA1
+          action: update
+          env: LOAD2
+          requires:
+            - build-docker-images
+      - pulumi-aws-test-env:
+          name: create-aws-test-env-LOAD3
+          pachdVersion: $CIRCLE_SHA1
+          action: update
+          env: LOAD3
+          requires:
+            - build-docker-images
+      - pulumi-aws-test-env:
+          name: create-aws-test-env-LOAD4
+          pachdVersion: $CIRCLE_SHA1
+          action: update
+          env: LOAD4
+          requires:
+            - build-docker-images
+      - nightly-load:
+          name: nightly-load-LOAD1
+          requires:
+            - create-aws-test-env-LOAD1
+          bucket: LOAD1
+          env: LOAD1
+      - nightly-load:
+          name: nightly-load-LOAD2
+          requires:
+            - create-aws-test-env-LOAD2
+          bucket: LOAD2
+          env: LOAD2
+      - nightly-load:
+          name: nightly-load-LOAD3
+          requires:
+            - create-aws-test-env-LOAD3
+          bucket: LOAD3
+          env: LOAD3
+      - nightly-load:
+          name: nightly-load-LOAD4
+          requires:
+            - create-aws-test-env-LOAD4
+          bucket: LOAD4
+          env: LOAD4
+      - nightly-load:
+          name: nightly-load-LOAD5
+          requires:
+            - nightly-load-LOAD1
+          bucket: LOAD5
+          env: LOAD1
+      - nightly-load:
+          name: nightly-load-LOAD6
+          requires:
+            - nightly-load-LOAD2
+          bucket: LOAD6
+          env: LOAD2
+      - nightly-load:
+          name: nightly-load-LOAD7
+          requires:
+            - nightly-load-LOAD3
+          bucket: LOAD7
+          env: LOAD3
+      - nightly-load:
+          name: nightly-load-LOAD8
+          requires:
+            - nightly-load-LOAD4
+          bucket: LOAD8
+          env: LOAD4
+      - nightly-load:
+          name: nightly-load-LOAD9
+          requires:
+            - nightly-load-LOAD5
+          bucket: LOAD9
+          env: LOAD1
+      - nightly-load:
+          name: nightly-load-LOAD10
+          requires:
+            - nightly-load-LOAD6
+          bucket: LOAD10
+          env: LOAD2
+      - nightly-load:
+          name: nightly-load-LOAD11
+          requires:
+            - nightly-load-LOAD7
+          bucket: LOAD11
+          env: LOAD3
+      - nightly-load:
+          name: nightly-load-LOAD12
+          requires:
+            - nightly-load-LOAD8
+          bucket: LOAD12
+          env: LOAD4
+      - pulumi-aws-test-env:
+          name: destroy-aws-testing-env-LOAD1
+          action: destroy
+          requires:
+            - nightly-load-LOAD9
+          env: LOAD1
+      - pulumi-aws-test-env:
+          name: destroy-aws-testing-env-LOAD2
+          action: destroy
+          requires:
+            - nightly-load-LOAD10
+          env: LOAD2
+      - pulumi-aws-test-env:
+          name: destroy-aws-testing-env-LOAD3
+          action: destroy
+          requires:
+            - nightly-load-LOAD11
+          env: LOAD3
+      - pulumi-aws-test-env:
+          name: destroy-aws-testing-env-LOAD4
+          action: destroy
+          requires:
+            - nightly-load-LOAD12
+          env: LOAD4
+  rootless-tests:
+    when: << pipeline.parameters.run-core-jobs >>
+    jobs:
+      - rootless
+  deploy-tests:
+    when: << pipeline.parameters.run-core-jobs >>
+    jobs:
+      - deploy-tests:
+          name: arm64 deploy tests
+          resource_class: arm.xlarge # arm64
+          arch: arm64
+          num_executors: 2
+  jupyter-extension:
+    when: << pipeline.parameters.run-jupyter-jobs >>
+    jobs:
+      - build-only-docker-images
+      - jupyter-extension-test
+      - jupyter-extension-frontend-test
+      - jupyter-extension-integration-test
+      - jupyter-extension-e2e-test:
+          requires:
+            - jupyter-extension-build
+      - jupyter-extension-build
+      - jupyter-extension-docker-build:
+          requires:
+            - jupyter-extension-build
+            - build-pachctl-bin
+      - build-pachctl-bin:
+          version: $CIRCLE_SHA1
+  python-sdk:
+    when:
+      or:
+        - << pipeline.parameters.run-python-sdk-jobs >>
+        - << pipeline.parameters.run-core-jobs >>
+    jobs:
+      - test-python-sdk:
+          requires:
+            - build-only-docker-images
+            - build-pachctl-bin
+            - python-sdk-testing-docker-build
+      - build-only-docker-images
+      - python-sdk-build
+      - python-sdk-testing-docker-build:
+          requires:
+            - python-sdk-build
+      - build-pachctl-bin:
+          version: $CIRCLE_SHA1
+  label-studio:
+    when:
+      or:
+        - << pipeline.parameters.run-label-studio-jobs >>
+        - << pipeline.parameters.run_load_tests >> # Eventually switch back to run-core-jobs
+    jobs:
+      - test-label-studio:
+          requires:
+            - build-only-docker-images
+            - build-pachctl-bin
+            - build-label-studio-ci-testing-image
+      - build-only-docker-images
+      - build-pachctl-bin:
+          version: $CIRCLE_SHA1
+      - build-label-studio-ci-testing-image
+
+  release:
+    jobs:
+      - helm-tests:
+          filters: *only-release-tags
+      - static-go-checks:
+          filters: *only-release-tags
+      - integration-tests:
+          filters: *only-release-tags
+      - helm-build:
+          filters: *only-release-tags
+          requires:
+            - helm-tests
+            - integration-tests
+      - build-docker-images:
+          appVersion: ${CIRCLE_TAG:1}
+          filters: *only-release-tags
+      - build-pachctl-bin:
+          version: ${CIRCLE_TAG:1}
+          filters: *only-release-tags
+          requires:
+            - helm-tests
+            - static-go-checks
+            - integration-tests
+      - helm-publish:
+          name: publish-chart-preview
+          preview: true
+          filters: *only-release-tags
+          requires:
+            - helm-build
+      - release-github-draft:
+          filters: *only-release-tags
+          requires:
+            - build-pachctl-bin
+            - build-docker-images
+            - helm-build
+      - jupyter-extension-test:
+          filters: *only-release-tags
+      - jupyter-extension-frontend-test:
+          filters: *only-release-tags
+      - jupyter-extension-integration-test:
+          requires:
+            - build-pachctl-bin
+          filters: *only-release-tags
+      - jupyter-extension-e2e-test:
+          requires:
+            - jupyter-extension-build
+            - build-pachctl-bin
+          filters: *only-release-tags
+      - jupyter-extension-build:
+          filters: *only-release-tags
+      - jupyter-extension-docker-build:
+          filters: *only-release-tags
+          requires:
+            - jupyter-extension-build
+            - build-pachctl-bin
+      - test-python-sdk:
+          filters: *only-release-tags
+          requires:
+            - build-docker-images
+            - build-pachctl-bin
+      - pulumi-aws-test-env:
+          name: aws-prerelease-testing-env-1
+          env: qa1
+          action: update
+          pachdVersion: $CIRCLE_SHA1
+          helmChartVersion: ${CIRCLE_TAG:1}-${CIRCLE_SHA1}
+          filters: *only-release-tags
+          requires:
+            - build-docker-images
+            - build-pachctl-bin
+            - publish-chart-preview
+            - release-github-draft
+      - aws-prerelease-testing:
+          name: aws-testing
+          filters: *only-release-tags
+          requires:
+            - aws-prerelease-testing-env-1
+      - pulumi-aws-test-env:
+          name: destroy-aws-prerelease-testing-env-1
+          env: qa1
+          action: destroy
+          filters: *only-release-tags
+          requires:
+            - aws-testing
+      - sign-off:
+          filters: *only-release-tags
+          type: approval
+          requires:
+            - build-docker-images
+            - build-pachctl-bin
+            - publish-chart-preview
+            - release-github-draft
+      - release-docker-hub:
+          filters: *only-release-tags
+          requires:
+            - sign-off
+      #- push_redhat:
+      #    filters: *only-release-tags
+      #    requires:
+      #      - sign-off
+      - release-github:
+          name: github-release-pach-core
+          filters: *only-release-tags
+          requires:
+            - sign-off
+      - release-hombrew-tap:
+          filters: *only-release-tags
+          requires:
+            - github-release-pach-core #current homebrew tap repo uses gh release, but later can be changed to pipeline artifacts to remove deps
+      - helm-publish:
+          name: publish-helm-chart
+          filters: *only-release-tags
+          requires:
+            - sign-off
+      - jupyter-extension-test-publish:
+          requires:
+            - jupyter-extension-build
+            - jupyter-extension-test
+            - jupyter-extension-frontend-test
+            - jupyter-extension-integration-test
+            - jupyter-extension-e2e-test
+          filters: *only-release-tags
+      - jupyter-extension-publish:
+          requires:
+            - jupyter-extension-build
+            - sign-off
+          filters: *only-release-tags
+      - jupyter-extension-docker-push-tag:
+          requires:
+            - sign-off
+            - jupyter-extension-docker-build
+          filters: *only-release-tags
+      - python-sdk-test-publish:
+          version: ${CIRCLE_TAG:1}
+          requires:
+            - test-python-sdk
+          filters: *only-release-tags
+      - python-sdk-publish:
+          version: ${CIRCLE_TAG:1}
+          requires:
+            - test-python-sdk
+            - python-sdk-test-publish
+            - sign-off
+          filters: *only-release-tags
+      - console-test-backend:
+          filters: *only-release-tags
+      - console-test-frontend-components:
+          filters: *only-release-tags
+      - console-test-frontend-react:
+          filters: *only-release-tags
+      - console-docker-build:
+          matrix:
+            parameters:
+              resource_class:
+                - large
+                - arm.large
+          filters: *only-release-tags
+      - console-docker-manifest:
+          requires:
+            - console-docker-build
+          filters: *only-release-tags
+      - console-test-docker-e2e-community-edition:
+          requires:
+            - console-docker-manifest
+            - build-pachctl-bin
+          filters: *only-release-tags
+      - console-test-docker-e2e-enterprise-edition:
+          requires:
+            - console-docker-manifest
+            - build-pachctl-bin
+          filters: *only-release-tags
+      - console-docker-push-tag:
+          requires:
+            - sign-off
+            - console-test-docker-e2e-community-edition
+            - console-test-docker-e2e-enterprise-edition
+          filters: *only-release-tags
+  nightly-release:
+    jobs:
+      - helm-tests:
+          filters: *only-nightly-tags
+      - static-go-checks:
+          filters: *only-nightly-tags
+      - integration-tests:
+          filters: *only-nightly-tags
+      - helm-build:
+          filters: *only-nightly-tags
+          requires:
+            - helm-tests
+            - static-go-checks
+            - integration-tests
+      - build-docker-images:
+          appVersion: ${CIRCLE_TAG:1}
+          filters: *only-nightly-tags
+      - build-pachctl-bin:
+          version: ${CIRCLE_TAG:1}
+          filters: *only-nightly-tags
+          requires:
+            - helm-tests
+            - static-go-checks
+            - integration-tests
+      - helm-publish:
+          name: publish-chart-preview
+          preview: true
+          filters: *only-nightly-tags
+          requires:
+            - helm-build
+      - release-github-draft:
+          filters: *only-nightly-tags
+          requires:
+            - build-pachctl-bin
+            - helm-build
+      - pulumi-aws-test-env:
+          name: create-aws-test-env
+          env: qa1
+          action: update
+          pachdVersion: $CIRCLE_SHA1
+          helmChartVersion: ${CIRCLE_TAG:1}-${CIRCLE_SHA1}
+          filters: *only-nightly-tags
+          requires:
+            - build-docker-images
+            - build-pachctl-bin
+            - publish-chart-preview
+            - release-github-draft
+      - aws-prerelease-testing:
+          filters: *only-nightly-tags
+          requires:
+            - create-aws-test-env
+      - pulumi-aws-test-env:
+          name: destroy-aws-test-env
+          env: qa1
+          action: destroy
+          filters: *only-nightly-tags
+          requires:
+            - aws-prerelease-testing
+      - release-docker-hub:
+          filters: *only-nightly-tags
+          requires:
+            - aws-prerelease-testing
+      - release-github:
+          filters: *only-nightly-tags
+          requires:
+            - aws-prerelease-testing
+      - release-hombrew-tap:
+          filters: *only-nightly-tags
+          requires:
+            - release-github #current homebrew tap repo uses gh release, but later can be changed to pipeline artifacts to remove deps
+      - helm-publish:
+          name: publish-helm-chart
+          filters: *only-nightly-tags
+          requires:
+            - aws-prerelease-testing
+  console-regression-tests:
+    when:
+      or:
+        - << pipeline.parameters.run-console-jobs >>
+        - << pipeline.parameters.run-core-jobs >>
+    jobs:
+      - console-docker-build:
+          matrix:
+            parameters:
+              resource_class:
+                - large
+                - arm.large
+      - console-docker-manifest:
+          requires:
+            - console-docker-build
+      - console-test-docker-e2e-community-edition:
+          requires:
+            - console-docker-manifest
+      - console-test-docker-e2e-enterprise-edition:
+          requires:
+            - console-docker-manifest
+  console:
+    when: << pipeline.parameters.run-console-jobs >>
+    jobs:
+      - console-lint-backend
+      - console-lint-frontend
+      - console-lint-cypress
+      - console-build
+      - console-test-backend
+      - console-test-frontend-components
+      - console-test-frontend-react
+commands:
+  install-helm:
+    steps:
+      - run:
+          name: Install helm
+          command: |
+            ARCH=amd64
+            if [ "$(uname -m)" = "aarch64" ]; then ARCH=arm64; fi
+            wget https://get.helm.sh/helm-v3.14.2-linux-${ARCH}.tar.gz && \
+            tar -zxvf helm-v3.14.2-linux-${ARCH}.tar.gz && \
+            chmod +x linux-amd64/helm && \
+            sudo mv linux-amd64/helm /usr/local/bin/helm
+  install-kubectl:
+    steps:
+      - run:
+          name: Install kubectl
+          command: |
+            ARCH=amd64
+            if [ "$(uname -m)" = "aarch64" ]; then ARCH=arm64; fi
+            curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/${ARCH}/kubectl" && \
+            chmod +x kubectl && \
+            sudo mv kubectl /usr/local/bin/kubectl
+  install-minikube:
+    steps:
+      - run:
+          name: Install minikube
+          command: |
+            ARCH=amd64
+            if [ "$(uname -m)" = "aarch64" ]; then ARCH=arm64; fi
+            curl -L -o minikube https://storage.googleapis.com/minikube/releases/v1.32.0/minikube-linux-${ARCH} && \
+            chmod +x ./minikube && \
+            sudo mv ./minikube /usr/local/bin/minikube
+
+  install-jupyter-test-deps:
+    steps:
+      - attach_workspace:
+          at: ./
+      - run: sudo apt-get update && sudo apt-get install libcurl4-openssl-dev libssl-dev
+      - run:
+          name: Downgrade python
+          command: |-
+            set -euxo pipefail
+            pyenv install 3.11
+            pyenv global 3.11
+      - run:
+          name: Install kubectl
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //tools/kubectl:install
+      - run:
+          name: Install pachctl
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/server/cmd/pachctl:install
+      - run:
+          name: Setup k8s cluster
+          command: |
+            export CI=false # pachdev bug; CI=true assumes docker executor, not machine executor
+            bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/testing/pachdev -- create-cluster local --starting-port=30100 --test-namespaces=1
+      - run:
+          name: Install pachd with auth
+          command: |
+            export CI=false # pachdev bug; CI=true assumes docker executor, not machine executor
+            export XDG_CONFIG_HOME=${PWD}/../etc/testing/python-test-helm-values
+            bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/testing/pachdev -- push --namespace=test-namespace-1 -v
+            mv ${HOME}/.elephra/config.json ${HOME}/.elephra/auth_config.json
+      - run:
+          name: Watch pachd with auth logs
+          command: kubectl logs --namespace=test-namespace-1 -l suite=elephra -f
+          background: true
+      - run:
+          name: Install pachd without auth
+          command: |
+            export CI=false # pachdev bug; CI=true assumes docker executor, not machine executor
+            export XDG_CONFIG_HOME=${PWD}/../etc/testing/python-test-helm-values
+            bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/testing/pachdev -- push -v
+      - run:
+          name: Watch pachd without auth logs
+          command: kubectl logs --namespace=default -l suite=elephra -f
+          background: true
+
+  install-pulumi-deps:
+    steps:
+      - node/install
+      - kubernetes/install
+      - aws-eks/install-aws-iam-authenticator
+      - aws-cli/setup
+      - pulumi/login
+      - run: |
+          pulumi plugin install resource eks v0.40.0
+  install-go-releaser:
+    steps:
+      - run:
+          name: install-go-releaser
+          command: |
+            mkdir -p /home/circleci/bin
+            wget https://github.com/goreleaser/goreleaser/releases/download/v<< pipeline.parameters.go-releaser-version >>/goreleaser_Linux_x86_64.tar.gz
+            tar zxvf goreleaser_Linux_x86_64.tar.gz -C /home/circleci/bin goreleaser
+            rm -rf goreleaser_Linux_x86_64.tar.gz
+            goreleaser -v
+  wait-for-docker:
+    steps:
+      - run:
+          name: Wait for docker
+          command: |
+            # wait for docker or timeout
+            timeout=120
+            while ! docker version >/dev/null 2>&1; do
+              timeout=$((timeout - 1))
+              if [ $timeout -eq 0 ]; then
+                echo "Timed out waiting for docker daemon"
+                exit 1
+              fi
+              sleep 1
+            done
+  start-minikube-2xlarge:
+    steps:
+      - run:
+          name: Start minikube
+          command: minikube start --vm-driver=docker --kubernetes-version=<< pipeline.parameters.kubernetes-version>> --cpus=15 --memory=24g --extra-config=kubelet.max-pods=200 --wait=all
+          background: true
+  start-minikube-large:
+    steps:
+      - run:
+          name: Start minikube
+          command: minikube start --vm-driver=docker --kubernetes-version=<< pipeline.parameters.kubernetes-version>> --cpus=7 --memory=8g --extra-config=kubelet.max-pods=200 --wait=all
+          background: true
+  wait-for-minikube:
+    steps:
+      - run:
+          name: Wait for minikube
+          command: ~/project/etc/testing/circle/wait-minikube.sh
+  wait-for-pachd:
+    steps:
+      - run:
+          name: Wait for pachd
+          command: until pachctl inspect cluster; do sleep 5; done
+  collect-test-results:
+    steps:
+      - run:
+          name: Store test results for overtime reports
+          when: always
+          shell: /bin/sh # ignore fails without pipefail
+          command: timeout 2m go run -v src/testing/cmds/go-test-results/collector/main.go || true
+  install-poetry:
+    steps:
+      - run:
+          name: Install Poetry
+          command: |
+            mkdir -p /home/circleci/.local/poetry/venv
+            export POETRY_HOME=/home/circleci/.local/poetry/venv
+            python3 -m venv $POETRY_HOME
+            $POETRY_HOME/bin/pip install poetry==1.4.1
+            $POETRY_HOME/bin/poetry --version
+            ln -s $POETRY_HOME/bin/poetry /home/circleci/bin/poetry
+  install-bazel:
+    steps:
+      - run:
+          name: Install Bazel
+          command: |
+            wget -O ./bazel "https://github.com/bazelbuild/bazelisk/releases/download/v1.19.0/bazelisk-linux-amd64"
+            chmod +x ./bazel
+            sudo mv ./bazel /home/circleci/bin/bazel
+  node-install-all:
+    steps:
+      - run:
+          name: Npm install project root, frontend and backend
+          command: npm ci --prefix ./console && npm ci --prefix ./console/backend && npm ci --prefix ./console/frontend
+  node-install-frontend-backend:
+    steps:
+      - run:
+          name: Npm install frontend and backend
+          command: npm ci --prefix ./console/backend && npm ci --prefix ./console/frontend
+  install-console-e2e-deps:
+    steps:
+      - attach_workspace:
+          at: ./
+      - run:
+          name: Install kubectl
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //tools/kubectl:install
+      - run:
+          name: Install pachctl
+          command: bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/server/cmd/pachctl:install
+      - run:
+          name: Setup k8s cluster
+          command: |
+            export CI=false # pachdev bug; CI=true assumes docker executor, not machine executor
+            bazel run --config=remotecache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY} //src/testing/pachdev -- create-cluster local --starting-port=30100

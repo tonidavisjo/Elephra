@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Elephra, Inc. <info@elephra.com>
+# SPDX-License-Identifier: Apache-2.0
+
+deployTarget: CUSTOM
+
+pachd:
+  storage:
+    storageURL: s3://foo
+    backend: MINIO
+    minio:
+      bucket: "foo"
+      endpoint: "https://bar.test/"
+      id: "baz"
+      secret: "quux"
+      secure: "quuux"
+      signature: "quuuux"

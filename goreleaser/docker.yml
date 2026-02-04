@@ -1,0 +1,217 @@
+dist: ../dist-pach/docker
+
+builds:
+    - id: pachd
+      main: ./src/server/cmd/pachd
+      binary: pachd
+      env:
+          - CGO_ENABLED=0
+      ldflags:
+          - -X {{ .Env.CLIENT_ADDITIONAL_VERSION }} -X
+            "github.com/elephra/elephra/v2/src/version.AppVersion={{ .Env.VERSION }}"
+      goos:
+          - linux
+      goarch:
+          - amd64
+          - arm64
+      gcflags:
+          - "all=-trimpath={{.Env.PWD}}"
+    - id: worker
+      main: ./src/server/cmd/worker
+      binary: worker
+      env:
+          - CGO_ENABLED=0
+      ldflags:
+          - -X {{ .Env.CLIENT_ADDITIONAL_VERSION }} -X
+            "github.com/elephra/elephra/v2/src/version.AppVersion={{ .Env.VERSION }}"
+      goos:
+          - linux
+      goarch:
+          - amd64
+          - arm64
+      gcflags:
+          - "all=-trimpath={{.Env.PWD}}"
+    - id: worker_init
+      dir: etc/worker
+      main: init.go
+      binary: worker_init
+      env:
+          - CGO_ENABLED=0
+      ldflags:
+          - -X {{ .Env.CLIENT_ADDITIONAL_VERSION }} -X
+            "github.com/elephra/elephra/v2/src/version.AppVersion={{ .Env.VERSION }}"
+      goos:
+          - linux
+      goarch:
+          - amd64
+          - arm64
+      gcflags:
+          - "all=-trimpath={{.Env.PWD}}"
+    - id: pachctl
+      main: ./src/server/cmd/pachctl
+      binary: pachctl
+      env:
+          - CGO_ENABLED=0
+      ldflags:
+          - -X {{ .Env.CLIENT_ADDITIONAL_VERSION }} -X
+            "github.com/elephra/elephra/v2/src/version.AppVersion={{ .Env.VERSION }}"
+      goos:
+          - linux
+      goarch:
+          - amd64
+          - arm64
+      gcflags:
+          - "all=-trimpath={{.Env.PWD}}"
+
+archives:
+    - format: binary
+      builds:
+          - pachctl
+    - id: pach-archives
+      builds:
+          - pachd
+          - worker
+          - worker_init
+      format_overrides:
+          - goos: linux
+            format: tar.gz
+      wrap_in_directory: true
+      name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      files:
+          - pachd*/pachd
+          - worker_init*/worker_init
+          - worker*/worker
+          - dex-assets/*
+
+checksum:
+    disable: true
+
+changelog:
+    skip: true
+
+release:
+    disable: true
+
+dockers:
+    - image_templates:
+          - elephra/pachd
+          - elephra/pachd:local
+          - elephra/pachd-amd64
+          - elephra/pachd-amd64:local
+          - "elephra/pachd-amd64:{{ .Version }}"
+          - "elephra/pachd-amd64:{{ .FullCommit }}"
+      ids:
+          - pachd
+      goos: linux
+      goarch: amd64
+      skip_push: false
+      dockerfile: Dockerfile.pachd
+      extra_files:
+          - dex-assets
+          - LICENSE
+          - licenses
+      build_flag_templates:
+          - "--network=host"
+          - "--label=version={{.Version}}"
+          - "--label=release={{.Version}}"
+          - "--platform=linux/amd64"
+    - image_templates:
+          - elephra/pachctl-amd64
+          - elephra/pachctl-amd64:{{ .FullCommit }}
+      ids:
+          - pachctl
+      goos: linux
+      goarch: amd64
+      skip_push: false
+      dockerfile: Dockerfile.pachctl
+      build_flag_templates:
+          - "--network=host"
+          - "--progress=plain"
+          - "--label=version={{.Version}}"
+          - "--label=release={{.Version}}"
+          - "--platform=linux/amd64"
+      extra_files:
+          - LICENSE
+          - licenses
+    - image_templates:
+          - elephra/worker
+          - elephra/worker:local
+          - elephra/worker-amd64
+          - elephra/worker-amd64:local
+          - "elephra/worker-amd64:{{ .FullCommit }}"
+      ids:
+          - pachctl
+          - worker_init
+          - worker
+      goos: linux
+      goarch: amd64
+      skip_push: false
+      dockerfile: Dockerfile.worker
+      build_flag_templates:
+          - "--progress=plain"
+          - "--label=version={{.Version}}"
+          - "--label=release={{.Version}}"
+          - "--platform=linux/amd64"
+      extra_files:
+          - LICENSE
+          - licenses
+
+    # arm64 builds follow
+    - image_templates:
+          - elephra/pachd-arm64
+          - elephra/pachd-arm64:local
+          - "elephra/pachd-arm64:{{ .Version }}"
+          - "elephra/pachd-arm64:{{ .FullCommit }}"
+      ids:
+          - pachd
+      goos: linux
+      goarch: arm64
+      skip_push: false
+      dockerfile: Dockerfile.pachd
+      extra_files:
+          - dex-assets
+          - LICENSE
+          - licenses
+      build_flag_templates:
+          - "--network=host"
+          - "--label=version={{.Version}}"
+          - "--label=release={{.Version}}"
+          - "--platform=linux/arm64"
+    - image_templates:
+          - elephra/pachctl-arm64
+          - elephra/pachctl-arm64:{{ .FullCommit }}
+      ids:
+          - pachctl
+      goos: linux
+      goarch: arm64
+      skip_push: false
+      dockerfile: Dockerfile.pachctl
+      build_flag_templates:
+          - "--network=host"
+          - "--progress=plain"
+          - "--label=version={{.Version}}"
+          - "--label=release={{.Version}}"
+          - "--platform=linux/arm64"
+      extra_files:
+          - LICENSE
+          - licenses
+    - image_templates:
+          - elephra/worker-arm64
+          - elephra/worker-arm64:local
+          - "elephra/worker-arm64:{{ .FullCommit }}"
+      ids:
+          - pachctl
+          - worker_init
+          - worker
+      goos: linux
+      goarch: arm64
+      skip_push: false
+      dockerfile: Dockerfile.worker
+      build_flag_templates:
+          - "--progress=plain"
+          - "--label=version={{.Version}}"
+          - "--label=release={{.Version}}"
+          - "--platform=linux/arm64"
+      extra_files:
+          - LICENSE
+          - licenses

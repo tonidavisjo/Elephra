@@ -1,0 +1,8 @@
+src/internal/jsonschema/*/*.schema.json linguist-generated=true
+proto-docs.json linguist-generated=true
+proto-docs.md linguist-generated=true
+MODULE.bazel.lock linguist-generated=true
+src/openapi/elephra_api.swagger.json linguist-generated=true
+src/typescript/*/*.pb.ts linguist-generated=true
+src/server/logs/testdata/*.txt linguist-generated=true
+private/apt/apt.lock.json linguist-generated=true
